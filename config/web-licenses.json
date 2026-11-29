@@ -1,0 +1,49 @@
+{
+  "comment": "前端（bun/npm）依赖许可扫描配置，口径与 config/deny.toml 对齐：allow 仅收录依赖树中实际出现、可并入 AGPL 作品的宽松许可；exceptions 按包名登记并附理由；forbidden 为 copyleft 与商用限制类许可。判定脚本：scripts/license-web.ps1；扫描工具：license-checker-rseidelsohn。",
+  "allow": [
+    "0BSD",
+    "Apache-2.0",
+    "BlueOak-1.0.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "PSF-2.0",
+    "Python-2.0"
+  ],
+  "forbidden": {
+    "note": "前缀匹配：GPL-/AGPL-/LGPL- 覆盖 only 与 or-later 全部变体；SSPL- 覆盖 1.0；CC-BY-NC 与 CC-BY-SA 覆盖各版本号及 NC-SA 组合。",
+    "prefixes": [
+      "GPL-",
+      "AGPL-",
+      "LGPL-",
+      "SSPL-",
+      "CC-BY-NC",
+      "CC-BY-SA"
+    ]
+  },
+  "unrecognized": [
+    "UNLICENSED",
+    "UNKNOWN",
+    "NONE"
+  ],
+  "exceptions": [
+    {
+      "package": "cs2-tacticdeck",
+      "license": "AGPL-3.0-or-later",
+      "reason": "本仓库自有私有包：package.json 声明 AGPL-3.0-or-later，整体按 AGPL 分发（见 LICENSE / NOTICE）。扫描器对 private 包统一报 UNLICENSED，并非第三方无许可；与 config/deny.toml 中自有 crate 的 exceptions 同口径。"
+    },
+    {
+      "package": "spdx-exceptions",
+      "license": "CC-BY-3.0",
+      "reason": "SPDX 例外条款数据列表（Linux Foundation / kemitchell），CC-BY-3.0 仅署名义务、无 NC/SA 限制；为 spdx-correct 的传递数据依赖，不进入运行时产物。"
+    },
+    {
+      "package": "spdx-ranges",
+      "license": "MIT AND CC-BY-3.0",
+      "reason": "SPDX 许可证区间定义数据（Linux Foundation / kemitchell），CC-BY-3.0 仅署名义务；为 spdx-expression-parse 的传递数据依赖，不进入运行时产物。"
+    }
+  ]
+}
