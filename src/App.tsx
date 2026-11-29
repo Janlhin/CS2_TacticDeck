@@ -262,6 +262,8 @@ export default function App() {
                   activeSlot={focusSlot}
                   onSelect={setActiveView}
                   error={trackError}
+                  tick={tick}
+                  playing={playing}
                 />
                 <ReplayBoard replay={replay} tick={tick} focusSlot={focusSlot} />
               </div>
