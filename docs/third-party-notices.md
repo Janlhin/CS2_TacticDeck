@@ -14,7 +14,7 @@
 | `demoparser` | github.com/LaihoE/demoparser | MIT | tick / 事件解析（sidecar） | Rust 核心未发布到 crates.io，只能走 Py/Node/WASM 绑定 |
 | `demoinfocs-golang` | github.com/markus-wa/demoinfocs-golang | MIT | 字段语义参照（Go） | 不进入运行时 |
 | `awpy` | github.com/pnxenopoulos/awpy | MIT | 算法口径验证（Python） | 不进入运行时 |
-| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 不 fork 其产品；仅取所需逻辑 |
+| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 实际搬运批次 A 见 `docs/csdm-reuse-plan.md`；MIT 全文见 `docs/licenses/csdm-MIT.txt` |
 | `advancedfx`（HLAE） | github.com/advancedfx/advancedfx | MIT（**子模块除外**） | demo 相机与 tick 命令 | **外部工具调用，不内嵌**；子模块需逐项核许可 |
 | `PixiJS` | github.com/pixijs/pixijs | MIT | 2D 画布 | — |
 | `Three.js` | github.com/mrdoob/three.js | MIT | 3D 视图（M2） | — |
