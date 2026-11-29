@@ -25,6 +25,8 @@
 | `Zustand` | github.com/pmndrs/zustand | MIT | 状态管理 | — |
 | `FFmpeg` | ffmpeg.org | LGPL 2.1+（默认构建） | 编码 / 封装 | **仅启用 nvenc / amf / mf + aac**；启用 GPL 组件会使整个产品转为 GPL，禁止 |
 | `cargo-deny` | crates.io（github.com/EmbarkStudios/cargo-deny） | MIT OR Apache-2.0 | 构建 / CI 期 Rust 依赖许可扫描 | 仅工具链，不进入运行时；版本锁定 0.22.1，配置见 `config/deny.toml` |
+| `license-checker-rseidelsohn` | npm（github.com/RSeidelsohn/license-checker-rseidelsohn） | BSD-3-Clause | 前端依赖许可扫描 | 仅工具链，不进入运行时；配置见 `config/web-licenses.json` |
+| `puppeteer-core` | npm（github.com/puppeteer/puppeteer） | Apache-2.0 | 真实媒体的浏览器冒烟验证 | 仅开发期、不进入运行时；不随包分发 Chromium，连接本机已装浏览器 |
 
 ## 2. 仅作参考，不复制代码
 
