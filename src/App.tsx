@@ -27,9 +27,25 @@ type AppInfo = {
 
 const BUILD_INFO: AppInfo = { name: 'CS2 TacticDeck', version: '0.1.0', pov_slots: 10 };
 
+/** 单帧最多推进多少毫秒：切后台 / 长 GC 回来后不能把整段录像一口气播完 */
+const MAX_FRAME_DELTA_MS = 100;
+
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+function bridgeLabel(state: 'pending' | 'ok' | 'browser' | 'error'): string {
+  switch (state) {
+    case 'ok':
+      return 'Rust 桥已连通';
+    case 'browser':
+      return '浏览器预览（无 Rust 桥）';
+    case 'error':
+      return 'Rust 桥握手失败';
+    default:
+      return '正在握手';
+  }
 }
 
 export default function App() {
@@ -49,9 +65,11 @@ export default function App() {
   const setSpeed = useAppStore((state) => state.setSpeed);
   const trackManifest = useAppStore((state) => state.trackManifest);
   const trackIndex = useAppStore((state) => state.trackIndex);
+  const trackError = useAppStore((state) => state.trackError);
 
   const [info, setInfo] = useState<AppInfo>(BUILD_INFO);
-  const [bridge, setBridge] = useState<'pending' | 'ok' | 'browser'>('pending');
+  const [bridge, setBridge] = useState<'pending' | 'ok' | 'browser' | 'error'>('pending');
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
   const [libraryNote, setLibraryNote] = useState<string | null>(null);
   const [loadedPath, setLoadedPath] = useState<string | null>(null);
@@ -62,10 +80,16 @@ export default function App() {
       return;
     }
     void (async () => {
-      const { invoke } = await import('@tauri-apps/api/core');
-      const payload = await invoke<AppInfo>('get_app_info');
-      setInfo(payload);
-      setBridge('ok');
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        const payload = await invoke<AppInfo>('get_app_info');
+        setInfo(payload);
+        setBridge('ok');
+      } catch (error) {
+        // 桥接握手失败也要落地：否则顶部一直「正在握手」，界面像卡死
+        setBridgeError(errorText(error));
+        setBridge('error');
+      }
     })();
   }, []);
 
@@ -131,7 +155,8 @@ export default function App() {
     let raf = 0;
     let last = performance.now();
     const loop = (now: number) => {
-      advance(now - last);
+      // 上限封顶：浏览器切后台回来时 `now - last` 可能是一整分钟，直接推进会把录像播到底
+      advance(Math.min(now - last, MAX_FRAME_DELTA_MS));
       last = now;
       raf = requestAnimationFrame(loop);
     };
@@ -159,10 +184,12 @@ export default function App() {
           <span className="brand-version">v{info.version}</span>
         </div>
         <div className="topbar-status">
-          <span className={`dot dot-${bridge}`} aria-hidden="true" />
-          <span>
-            {bridge === 'ok' ? 'Rust 桥已连通' : bridge === 'browser' ? '浏览器预览（无 Rust 桥）' : '正在握手'}
-          </span>
+          <span
+            className={`dot dot-${bridge}`}
+            aria-hidden="true"
+            title={bridgeError ?? undefined}
+          />
+          <span title={bridgeError ?? undefined}>{bridgeLabel(bridge)}</span>
           <span className="sep">|</span>
           <span>
             已绑定 {loadedCount}/{info.pov_slots} 人
@@ -229,7 +256,13 @@ export default function App() {
               <ReplayBoard replay={replay} tick={tick} focusSlot={0} />
             ) : (
               <div className="viewport-split">
-                <VideoBar manifest={trackManifest} index={trackIndex} activeSlot={focusSlot} onSelect={setActiveView} />
+                <VideoBar
+                  manifest={trackManifest}
+                  index={trackIndex}
+                  activeSlot={focusSlot}
+                  onSelect={setActiveView}
+                  error={trackError}
+                />
                 <ReplayBoard replay={replay} tick={tick} focusSlot={focusSlot} />
               </div>
             )}

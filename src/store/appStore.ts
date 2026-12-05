@@ -43,6 +43,8 @@ type AppState = {
   trackIndex: TrackIndex;
   /** 可注入的清单来源；null 表示尚未接线（本轮测试用静态源喂假清单） */
   trackSource: TrackSource | null;
+  /** 最近一次拉清单失败的原因；成功或未接线时为 null */
+  trackError: string | null;
   setTrackSource: (source: TrackSource | null) => void;
   setTrackManifest: (manifest: TrackManifest) => void;
   /** 按回合序号从已注入来源拉取清单，校验后落库 */
@@ -50,6 +52,13 @@ type AppState = {
   /** 当前主视图对应的录像轨；主槽不在清单里时为 undefined */
   activeTrack: () => RecordingTrack | undefined;
 };
+
+/** 清单请求序号：后发起的请求优先，慢响应不覆盖新回合 */
+let trackFetchSeq = 0;
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export const useAppStore = create<AppState>((set, get) => ({
   views: buildViews(),
@@ -61,6 +70,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   trackManifest: null,
   trackIndex: new Map(),
   trackSource: null,
+  trackError: null,
 
   bindSource: (id, source) =>
     set((state) => ({
@@ -107,13 +117,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   // 索引在清单注入这一刻构建一次；切主路径只做 Map 查表，不再重解析或重排清单
   setTrackManifest: (manifest) =>
-    set({ trackManifest: manifest, trackIndex: buildTrackIndex(manifest) }),
+    set({ trackManifest: manifest, trackIndex: buildTrackIndex(manifest), trackError: null }),
 
   fetchTracks: async (roundIndex) => {
     const source = get().trackSource;
     if (!source) return;
-    const raw = await source.list(roundIndex);
-    get().setTrackManifest(parseTrackManifest(raw));
+    // 递增序号：慢响应回来时若已有更新的请求，就丢弃，避免旧回合一帧把新回合顶掉
+    const seq = ++trackFetchSeq;
+    try {
+      const raw = await source.list(roundIndex);
+      if (seq !== trackFetchSeq) return;
+      get().setTrackManifest(parseTrackManifest(raw));
+    } catch (error) {
+      if (seq !== trackFetchSeq) return;
+      set({ trackError: errorText(error) });
+    }
   },
 
   activeTrack: () => selectTrack(get().trackIndex, get().activeView),

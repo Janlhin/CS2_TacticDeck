@@ -7,6 +7,7 @@
   --accent: #4c9aff;
   --ok: #3fb950;
   --warn: #d29922;
+  --danger: #d05a52;
   color-scheme: dark;
 }
 
@@ -80,6 +81,10 @@ body {
 
   &.dot-browser {
     background: var(--muted);
+  }
+
+  &.dot-error {
+    background: var(--danger);
   }
 }
 
@@ -276,11 +281,33 @@ body {
 }
 
 .radar {
+  position: relative;
   width: 100%;
   aspect-ratio: 1;
   border: 1px solid var(--line);
   border-radius: 4px;
   overflow: hidden;
+}
+
+/* 底图 / 画布失败时的可见提示，别让界面无声留白 */
+.board-note {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 2;
+  max-width: calc(100% - 20px);
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(11, 15, 20, 0.86);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.video-bar-note {
+  display: block;
+  padding: 4px 2px 0;
+  color: var(--danger);
+  font-size: 12px;
 }
 
 .hint {

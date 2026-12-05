@@ -24,22 +24,37 @@ export function ReplayBoard({ replay, tick, focusSlot }: Props) {
   const appRef = useRef<Application | null>(null);
   const layerRef = useRef<Container | null>(null);
   const [radar, setRadar] = useState<HTMLImageElement | null>(null);
+  /** 底图 / 画布初始化失败时的可见提示；成功时清空 */
+  const [note, setNote] = useState<string | null>(null);
   // 初始化是异步的，用 ref 保存最新入参，init 完成后补画一帧
   const latestRef = useRef({ replay, tick, focusSlot, radar });
   latestRef.current = { replay, tick, focusSlot, radar };
 
-  // 换地图就换底图；取不到就留在网格上
+  // 换地图就换底图；取不到就留在网格上，并给出可见原因
   useEffect(() => {
     let cancelled = false;
     setRadar(null);
-    void loadRadarImage(replay.map).then((url) => {
-      if (cancelled || !url) return;
-      const image = new Image();
-      image.onload = () => {
-        if (!cancelled) setRadar(image);
-      };
-      image.src = url;
-    });
+    setNote(null);
+    loadRadarImage(replay.map)
+      .then((url) => {
+        if (cancelled) return;
+        if (!url) {
+          setNote(`没取到 ${replay.map} 的雷达底图，先按网格显示`);
+          return;
+        }
+        const image = new Image();
+        image.onload = () => {
+          if (!cancelled) setRadar(image);
+        };
+        image.onerror = () => {
+          if (!cancelled) setNote('雷达底图解码失败，先按网格显示');
+        };
+        image.src = url;
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setNote(`雷达底图加载失败：${error instanceof Error ? error.message : String(error)}`);
+      });
     return () => {
       cancelled = true;
     };
@@ -54,34 +69,39 @@ export function ReplayBoard({ replay, tick, focusSlot }: Props) {
     const app = new Application();
 
     const boot = async () => {
-      await app.init({
-        backgroundAlpha: 0,
-        antialias: true,
-        resizeTo: host,
-        autoDensity: true,
-        resolution: window.devicePixelRatio || 1,
-      });
+      try {
+        await app.init({
+          backgroundAlpha: 0,
+          antialias: true,
+          resizeTo: host,
+          autoDensity: true,
+          resolution: window.devicePixelRatio || 1,
+        });
 
-      if (disposed) {
-        app.destroy(true);
-        return;
+        if (disposed) {
+          app.destroy(true);
+          return;
+        }
+
+        host.appendChild(app.canvas);
+        const layer = new Container();
+        app.stage.addChild(layer);
+        appRef.current = app;
+        layerRef.current = layer;
+        ready = true;
+
+        // 画布绝对定位由 CSS 控制，这里按宿主真实尺寸显式设定一次渲染尺寸
+        const width = Math.max(1, Math.round(host.clientWidth));
+        const height = Math.max(1, Math.round(host.clientHeight));
+        app.renderer.resize(width, height);
+
+        const { replay: currentReplay, tick: currentTick, focusSlot: currentFocus, radar: currentRadar } =
+          latestRef.current;
+        paint(app, layer, currentReplay, currentTick, currentFocus, currentRadar);
+      } catch (error) {
+        // WebGL / WebGPU 起不来时别只留一块白：把原因显示出来
+        setNote(`盘面初始化失败：${error instanceof Error ? error.message : String(error)}`);
       }
-
-      host.appendChild(app.canvas);
-      const layer = new Container();
-      app.stage.addChild(layer);
-      appRef.current = app;
-      layerRef.current = layer;
-      ready = true;
-
-      // 画布绝对定位由 CSS 控制，这里按宿主真实尺寸显式设定一次渲染尺寸
-      const width = Math.max(1, Math.round(host.clientWidth));
-      const height = Math.max(1, Math.round(host.clientHeight));
-      app.renderer.resize(width, height);
-
-      const { replay: currentReplay, tick: currentTick, focusSlot: currentFocus, radar: currentRadar } =
-        latestRef.current;
-      paint(app, layer, currentReplay, currentTick, currentFocus, currentRadar);
     };
 
     void boot();
@@ -121,7 +141,15 @@ export function ReplayBoard({ replay, tick, focusSlot }: Props) {
     return () => observer.disconnect();
   }, []);
 
-  return <div className="replay-board" ref={hostRef} aria-label="2D 回放板面" data-tick={Math.round(tick)} />;
+  return (
+    <div className="replay-board" ref={hostRef} aria-label="2D 回放板面" data-tick={Math.round(tick)}>
+      {note ? (
+        <span className="board-note" role="status">
+          {note}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 function paint(

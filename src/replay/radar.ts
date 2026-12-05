@@ -33,14 +33,17 @@ export async function loadRadarImage(map: string): Promise<string | null> {
   const hit = cache.get(map);
   if (hit !== undefined) return hit;
   if (!isTauriRuntime()) {
+    // 浏览器预览没有桥，这一条是「确定取不到」，缓存下来避免每次重算
+    rememberRadar(map, null);
     return null;
   }
   try {
     const url = await invoke<string>('radar_image', { map });
     rememberRadar(map, url);
     return url;
-  } catch {
-    rememberRadar(map, null);
-    return null;
+  } catch (error) {
+    // 只缓存成功结果：瞬时失败（VPK 正被占用、解码抖动）下一轮还能重试，
+    // 否则一次失败就把这张图永久钉成空白。失败原因抛给上层显示，不静默吞掉。
+    throw new Error(`雷达底图 ${map} 取不到：${error instanceof Error ? error.message : String(error)}`);
   }
 }
