@@ -85,6 +85,41 @@ export function parseReplayPayload(value: unknown): Replay {
   const players = raw.players;
   if (!Array.isArray(players) || players.length === 0) throw new Error('回放没有选手');
 
+  // 回合：起止 tick 必须自洽，否则时间轴、回合定位都会乱跳
+  for (const round of rounds) {
+    const item = round as { index?: unknown; startTick?: unknown; endTick?: unknown };
+    if (typeof item.index !== 'number' || !Number.isInteger(item.index) || item.index < 0) {
+      throw new Error('回合 index 必须是非负整数');
+    }
+    if (
+      typeof item.startTick !== 'number' ||
+      typeof item.endTick !== 'number' ||
+      !Number.isFinite(item.startTick) ||
+      !Number.isFinite(item.endTick) ||
+      item.startTick > item.endTick
+    ) {
+      throw new Error(`回合 ${item.index} 的起止 tick 不合法`);
+    }
+  }
+
+  // 帧与帧内玩家：tick 必须是整数，坐标必须是有限数，否则画板会画出 NaN 点
+  for (const frame of frames) {
+    const item = frame as { tick?: unknown; players?: unknown };
+    if (typeof item.tick !== 'number' || !Number.isInteger(item.tick)) {
+      throw new Error('帧的 tick 必须是整数');
+    }
+    if (!Array.isArray(item.players)) throw new Error(`tick ${item.tick} 的帧缺少 players 数组`);
+    for (const playerFrame of item.players) {
+      const p = playerFrame as { slot?: unknown; x?: unknown; y?: unknown };
+      if (typeof p.slot !== 'number' || !Number.isInteger(p.slot) || p.slot < 1) {
+        throw new Error(`tick ${item.tick} 帧内槽位不合法`);
+      }
+      if (typeof p.x !== 'number' || typeof p.y !== 'number' || !Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+        throw new Error(`tick ${item.tick} 帧内 P${p.slot} 坐标不是有限数`);
+      }
+    }
+  }
+
   const slots = new Set<number>();
   for (const player of players) {
     const slot = (player as { slot?: unknown }).slot;
