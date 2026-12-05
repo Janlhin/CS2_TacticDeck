@@ -9,10 +9,10 @@ import {
 } from '../replay/tracks.ts';
 
 /**
- * 封面单项宽度（px）：与 `styles.scss` 中 `.video-cover` 的 `flex-basis` 写死同一数值，
- * 区间按「单项尺寸」折算可见下标；改宽度必须两处同步。
+ * 封面单项步距（px）：单个封面 `flex-basis` 120 px（含 1 px 边框）加 8 px gap。
+ * 与 `styles.scss` 的 `.video-cover` / `.video-bar-covers` 保持一致；改宽度必须两处同步。
  */
-const COVER_ITEM_WIDTH = 120;
+const COVER_ITEM_WIDTH = 128;
 /** 视口外左右多缓冲的封面数，避免快速横向滚动时边缘白屏 */
 const COVER_OVERSCAN = 1;
 /** 挂载前的视口宽度兜底常量；挂载后由容器实测 `clientWidth` 覆盖，避免首屏区间算空 */
@@ -27,13 +27,15 @@ type Props = {
   activeSlot: number;
   /** 点击封面切主；唯一入口仍是 store 的 setActiveView */
   onSelect: (slot: number) => void;
+  /** 拉取清单失败时的可见提示；成功为 null */
+  error?: string | null;
 };
 
 /**
  * T-07 视频条：上方主视频区只挂当前主轨一路 `<video>`，下方横向封面条按可见区间懒渲染。
  * 本轮不加载真实媒体：封面 / 视频路径都来自清单数据，组件不硬编码任何媒体 URL。
  */
-export function VideoBar({ manifest, index, activeSlot, onSelect }: Props) {
+export function VideoBar({ manifest, index, activeSlot, onSelect, error = null }: Props) {
   // hooks 必须先于提前 return 调用：空态分支也走同一组件实例
   const listRef = useRef<HTMLDivElement | null>(null);
   const [scrollOffset, setScrollOffset] = useState(0);
@@ -60,6 +62,11 @@ export function VideoBar({ manifest, index, activeSlot, onSelect }: Props) {
         <span className="viewport-placeholder-sub">
           接入录制产出后，这里按回合列出各路 POV 封面并点击切主；当前只到可视化与逻辑层。
         </span>
+        {error ? (
+          <span className="video-bar-note" role="status">
+            清单拉取失败：{error}
+          </span>
+        ) : null}
       </div>
     );
   }
@@ -118,6 +125,12 @@ export function VideoBar({ manifest, index, activeSlot, onSelect }: Props) {
           </button>
         ))}
       </div>
+
+      {error ? (
+        <span className="video-bar-note" role="status">
+          清单拉取失败：{error}
+        </span>
+      ) : null}
     </div>
   );
 }

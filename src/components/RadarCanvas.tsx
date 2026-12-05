@@ -1,5 +1,5 @@
 import { Application, Graphics } from 'pixi.js';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 /**
  * 雷达盘面占位：只证明 PixiJS 画布能挂载、能画网格。
@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react';
  */
 export function RadarCanvas() {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -17,23 +18,28 @@ export function RadarCanvas() {
     const app = new Application();
 
     const boot = async () => {
-      await app.init({
-        backgroundAlpha: 0,
-        antialias: true,
-        resizeTo: host,
-        autoDensity: true,
-        resolution: window.devicePixelRatio || 1,
-      });
+      try {
+        await app.init({
+          backgroundAlpha: 0,
+          antialias: true,
+          resizeTo: host,
+          autoDensity: true,
+          resolution: window.devicePixelRatio || 1,
+        });
 
-      // StrictMode 下 effect 可能在 init 完成前就被清理，必须在此处补一次销毁
-      if (disposed) {
-        app.destroy(true);
-        return;
+        // StrictMode 下 effect 可能在 init 完成前就被清理，必须在此处补一次销毁
+        if (disposed) {
+          app.destroy(true);
+          return;
+        }
+
+        host.appendChild(app.canvas);
+        ready = true;
+        drawGrid(app, host.clientWidth, host.clientHeight);
+      } catch (error) {
+        // 初始化失败不要吞掉：留白会让界面看起来像卡死
+        setError(error instanceof Error ? error.message : String(error));
       }
-
-      host.appendChild(app.canvas);
-      ready = true;
-      drawGrid(app, host.clientWidth, host.clientHeight);
     };
 
     void boot();
@@ -45,7 +51,15 @@ export function RadarCanvas() {
     };
   }, []);
 
-  return <div className="radar" ref={hostRef} aria-label="盘面预览" />;
+  return (
+    <div className="radar" ref={hostRef} aria-label="盘面预览">
+      {error ? (
+        <span className="board-note" role="status">
+          盘面初始化失败：{error}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 function drawGrid(app: Application, width: number, height: number) {

@@ -21,6 +21,8 @@ pub type RawRow = (u8, f32, f32, f32, i32, bool);
 pub const CELL_SIZE: f32 = 512.0;
 /// 世界可寻址范围的一半：格子网格从 -WORLD_HALF 开始
 pub const WORLD_HALF: f32 = 16384.0;
+/// 花名册上限：十人 POV 契约只有 1..=10 号槽位
+const MAX_ROSTER: usize = 10;
 
 /// 把「格子编号 + 格内偏移」还原成世界坐标：cell * CELL_SIZE - WORLD_HALF + offset
 pub fn cell_to_world(cell: u16, offset: f32) -> f32 {
@@ -110,13 +112,14 @@ impl Probe {
             eprintln!("CT 侧 {} 人：{:?}", ct_side.len(), ct_side);
         }
 
-        for (offset, (key, name, team)) in t_side
-            .into_iter()
-            .chain(ct_side)
-            .enumerate()
-            .take(10)
-        {
-            let slot = offset as u8 + 1;
+        let mut roster_count = 0usize;
+        for (key, name, team) in t_side.into_iter().chain(ct_side) {
+            roster_count += 1;
+            if roster_count > MAX_ROSTER {
+                eprintln!("名单超过 {MAX_ROSTER} 人，忽略后续选手：{name}");
+                continue;
+            }
+            let slot = roster_count as u8;
             self.roster.push(Roster {
                 controller_key: key,
                 slot,

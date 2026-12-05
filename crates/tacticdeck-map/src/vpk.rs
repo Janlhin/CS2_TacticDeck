@@ -5,13 +5,15 @@
 //! - 目录树：扩展名 / 目录 / 文件名逐层以空串分隔，每个条目 18 字节
 //! - 条目数据：archive index 为 0x7FFF 时在本体文件里，否则在 `pak01_NNN.vpk`
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const SIGNATURE: u32 = 0x55aa_1234;
 const DIR_ARCHIVE: u16 = 0x7fff;
+/// 单个 VPK 条目的解压上限：挡住目录树里伪造的 `length` 造成巨量分配
+const MAX_ENTRY_BYTES: usize = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct VpkEntry {
@@ -85,20 +87,24 @@ impl Vpk {
                     if name.is_empty() {
                         break;
                     }
+                    let header_end = cursor.checked_add(18).context("VPK 游标溢出")?;
                     let header = dir_bytes
-                        .get(cursor..cursor + 18)
+                        .get(cursor..header_end)
                         .context("VPK 目录条目截断")?;
                     let archive_index = u16::from_le_bytes(header[6..8].try_into()?);
                     let offset = u32::from_le_bytes(header[8..12].try_into()?);
                     let length = u32::from_le_bytes(header[12..16].try_into()?);
                     let preload_len = u16::from_le_bytes(header[4..6].try_into()?) as usize;
-                    cursor += 18;
+                    cursor = header_end;
 
+                    let preload_end = cursor
+                        .checked_add(preload_len)
+                        .context("VPK 预载长度溢出")?;
                     let preload = dir_bytes
-                        .get(cursor..cursor + preload_len)
+                        .get(cursor..preload_end)
                         .context("VPK 预载数据截断")?
                         .to_vec();
-                    cursor += preload_len;
+                    cursor = preload_end;
 
                     entries.push(VpkEntry {
                         extension: extension.clone(),
@@ -133,17 +139,23 @@ impl Vpk {
 
     /// 读取一个条目的完整字节（预载段 + 归档段）
     pub fn read(&self, entry: &VpkEntry) -> Result<Vec<u8>> {
+        let length = entry.length as usize;
+        if length > MAX_ENTRY_BYTES {
+            bail!(
+                "VPK 条目 {} 声明 {length} 字节，超过上限 {MAX_ENTRY_BYTES}",
+                entry.full_name()
+            );
+        }
         let mut out = entry.preload.clone();
         if entry.length > 0 {
-            let mut body = Vec::with_capacity(entry.length as usize);
             if entry.archive_index == DIR_ARCHIVE {
                 let start = entry.offset as usize;
-                let end = start + entry.length as usize;
+                let end = start.checked_add(length).context("VPK 条目偏移溢出")?;
                 let slice = self
                     .dir_bytes
                     .get(start..end)
                     .context("VPK 条目偏移越界（本体文件）")?;
-                body.extend_from_slice(slice);
+                out.extend_from_slice(slice);
             } else {
                 let archive = self.archive_path(entry.archive_index);
                 let mut file = File::open(&archive)
@@ -153,11 +165,10 @@ impl Vpk {
                     &mut offset_file,
                     std::io::SeekFrom::Start(u64::from(entry.offset)),
                 )?;
-                let mut chunk = vec![0u8; entry.length as usize];
+                let mut chunk = vec![0u8; length];
                 offset_file.read_exact(&mut chunk)?;
-                body = chunk;
+                out.extend_from_slice(&chunk);
             }
-            out.extend_from_slice(&body);
         }
         Ok(out)
     }

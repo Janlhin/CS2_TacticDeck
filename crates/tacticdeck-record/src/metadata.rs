@@ -71,6 +71,10 @@ pub enum MetadataError {
     FirstAfterLast { slot: u8, first: u32, last: u32 },
     /// 视频文件名为空
     EmptyVideoFile { slot: u8 },
+    /// schema 版本与当前契约不一致
+    SchemaVersionMismatch { found: u32 },
+    /// 视频文件名不安全（绝对路径 / 上跳目录 / 盘符）
+    UnsafeVideoFile { slot: u8 },
 }
 
 impl std::fmt::Display for MetadataError {
@@ -98,6 +102,13 @@ impl std::fmt::Display for MetadataError {
                 write!(f, "slot {slot} 首帧 {first} 晚于末帧 {last}")
             }
             Self::EmptyVideoFile { slot } => write!(f, "slot {slot} 视频文件名为空"),
+            Self::SchemaVersionMismatch { found } => {
+                write!(f, "schema 版本 {found} 与当前契约 {SCHEMA_VERSION} 不一致")
+            }
+            Self::UnsafeVideoFile { slot } => write!(
+                f,
+                "slot {slot} 的视频文件名不是单段文件名（含路径分隔符 / 盘符 / 上跳）"
+            ),
         }
     }
 }
@@ -109,6 +120,11 @@ impl RecordMetadata {
     ///
     /// 这里只编排 / 结构校验，不读真实视频，也不核对帧内容。
     pub fn validate(&self) -> Result<(), MetadataError> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(MetadataError::SchemaVersionMismatch {
+                found: self.schema_version,
+            });
+        }
         if self.start_tick < MIN_START_TICK {
             return Err(MetadataError::StartBelowMinimum {
                 start: self.start_tick,
@@ -146,6 +162,9 @@ impl RecordMetadata {
             if track.video_file.is_empty() {
                 return Err(MetadataError::EmptyVideoFile { slot: track.slot });
             }
+            if is_unsafe_file_name(&track.video_file) {
+                return Err(MetadataError::UnsafeVideoFile { slot: track.slot });
+            }
             if track.first_tick > track.last_tick {
                 return Err(MetadataError::FirstAfterLast {
                     slot: track.slot,
@@ -164,6 +183,20 @@ impl RecordMetadata {
         }
         Ok(())
     }
+}
+
+/// `video_file` 必须是单段文件名：不允许绝对路径、盘符、任一平台的分隔符或上跳段。
+fn is_unsafe_file_name(name: &str) -> bool {
+    if name == "." || name == ".." {
+        return true;
+    }
+    // `/` 与 `\` 一起拒，免得跨平台落盘时被当成子目录或绝对路径
+    if name.contains('/') || name.contains('\\') {
+        return true;
+    }
+    let bytes = name.as_bytes();
+    // `C:` 这类盘符前缀
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
 #[cfg(test)]
@@ -252,6 +285,46 @@ mod tests {
                 actual: 1
             })
         ));
+    }
+
+    #[test]
+    fn rejects_schema_version_mismatch() {
+        let mut meta = metadata(vec![track(1, 96, 320)]);
+        meta.schema_version = SCHEMA_VERSION + 1;
+        assert!(matches!(
+            meta.validate(),
+            Err(MetadataError::SchemaVersionMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_unsafe_video_file_names() {
+        for bad in [
+            "../escape.mp4",
+            "sub/dir.mp4",
+            "sub\\dir.mp4",
+            "/abs.mp4",
+            "C:abs.mp4",
+            "..",
+        ] {
+            let mut t = track(1, 96, 320);
+            t.video_file = bad.to_string();
+            let meta = metadata(vec![t]);
+            assert!(
+                matches!(
+                    meta.validate(),
+                    Err(MetadataError::UnsafeVideoFile { slot: 1 })
+                ),
+                "{bad} 应被判为不安全"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_plain_file_name_with_dots() {
+        let mut t = track(1, 96, 320);
+        t.video_file = "de_mirage_round04.slot01.mp4".to_string();
+        metadata(vec![t]).validate().unwrap();
     }
 
     #[test]

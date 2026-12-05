@@ -59,10 +59,16 @@ export function roundAt(replay: Replay, tick: number): RoundInfo | null {
   return replay.rounds.find((round) => round.index === index) ?? null;
 }
 
+/** tick 率防御取数：外部 JSON 漏校验时可能是 0 / NaN，返回 0 让调用方走兜底 */
+function safeTickRate(replay: Replay): number {
+  return Number.isFinite(replay.tickRate) && replay.tickRate > 0 ? replay.tickRate : 0;
+}
+
 export function tickToSeconds(replay: Replay, tick: number): number {
   const round = roundAt(replay, tick);
   const relative = round ? tick - round.startTick : tick;
-  return relative / replay.tickRate;
+  const rate = safeTickRate(replay);
+  return rate === 0 ? 0 : relative / rate;
 }
 
 export function formatSeconds(seconds: number): string {
@@ -120,12 +126,13 @@ export type RoundEventRow = {
 export function roundEvents(replay: Replay, tick: number): RoundEventRow[] {
   const round = roundAt(replay, tick);
   if (!round) return [];
+  const rate = safeTickRate(replay);
   return replay.events
     .filter((event) => event.tick >= round.startTick && event.tick <= round.endTick)
     .sort((a, b) => a.tick - b.tick)
     .map((event) => ({
       event,
-      elapsed: (event.tick - round.startTick) / replay.tickRate,
+      elapsed: rate === 0 ? 0 : (event.tick - round.startTick) / rate,
       passed: event.tick <= tick,
     }));
 }

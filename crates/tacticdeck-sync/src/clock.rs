@@ -5,6 +5,11 @@ pub const DEFAULT_TICK_RATE: f64 = 64.0;
 /// G2 的容差：连续 3 分钟，播放头与墙钟偏差 < 100 ms
 #[cfg_attr(not(test), allow(dead_code))]
 pub const DRIFT_BUDGET: Duration = Duration::from_millis(100);
+/// 偏差超过这个 tick 数才一次性对齐；否则按 5% 慢慢吃回去
+///
+/// 取 3 tick（64 tick/s 下约 47 ms）是为了高于正常渲染抖动（±20 ms），
+/// 避免“每帧都被判定为大偏差”导致播放一顿一顿。
+const SNAP_THRESHOLD_TICKS: f64 = 3.0;
 
 /// 主时钟：以墙钟为参照推进 tick，并吸收渲染帧抖动
 ///
@@ -122,9 +127,10 @@ impl TickClock {
         if self.playing {
             self.tick += delta.as_secs_f64() * self.playback_rate * self.tick_rate;
             let drift = self.target_tick(now) - self.tick;
-            // 偏差超过 1 tick 就一次性对齐（多半是掉帧 / 断点调试），
+            // 偏差超过 3 tick（64 tick/s 下约 47 ms）就一次性对齐（多半是掉帧 / 断点调试），
             // 小偏差每帧只吃 5%，播放观感更顺，但 3 分钟内足以收敛。
-            self.tick += if drift.abs() > 1.0 {
+            // 阈值不能只取 1 tick：正常帧间隔抖动就有 ±20 ms，1 tick 会被频繁误触发。
+            self.tick += if drift.abs() > SNAP_THRESHOLD_TICKS {
                 drift
             } else {
                 drift * 0.05
@@ -136,10 +142,12 @@ impl TickClock {
     /// 给某一路视频算补偿倍速：让它在 2 秒内把与主时钟的差距吃回去
     ///
     /// 视频条用得上——某一路 POV 落后主时钟 30 tick 时，这一路就该以略大于 1 的倍速追上来。
+    /// 注意补偿量是叠加在**绝对**倍速上的：2 秒内补齐 `drift` tick 需要
+    /// `2 × (r - playback_rate) × tick_rate = drift`，所以返回的是绝对值而不是倍率。
     #[must_use]
     pub fn rate_to_close(&self, track_tick: f64) -> f64 {
         let drift = self.tick - track_tick;
-        sanitize_playback_rate(self.playback_rate * (1.0 + drift / (2.0 * self.tick_rate)))
+        sanitize_playback_rate(self.playback_rate + drift / (2.0 * self.tick_rate))
     }
 
     fn reanchor(&mut self, now: Duration) {
@@ -201,7 +209,7 @@ mod tests {
             now += Duration::from_millis(16);
             clock.advance(Duration::from_millis(16), now);
         }
-        // 64 帧 × 16 ms = 1.024 s ≈ 65.5 tick
+        // 3840 帧 × 16 ms ≈ 61.4 s ≈ 3932 tick
         let wall_clock_ticks = now.as_secs_f64() * 64.0;
         assert!(
             (f64::from(clock.current_tick()) - wall_clock_ticks).abs() < 40.0,
@@ -268,5 +276,38 @@ mod tests {
         // 视频超前时反过来要减速
         let slower = clock.rate_to_close(clock.target_tick(Duration::from_secs(4)) + 128.0);
         assert!(slower < 1.0, "超前时应小于 1，实际 {slower}");
+    }
+
+    /// 补偿倍速是绝对倍速：2 倍速下落后 1 秒，应给 3 倍而不是 4 倍
+    #[test]
+    fn rate_to_close_is_absolute_at_non_default_speed() {
+        let mut clock = TickClock::new(64.0);
+        clock.play(Duration::ZERO);
+        clock.set_playback_rate(2.0, Duration::ZERO);
+        clock.advance(Duration::from_secs(2), Duration::from_secs(2));
+        let behind = f64::from(clock.current_tick()) - 128.0; // 落后 2 秒 = 128 tick
+        let suggested = clock.rate_to_close(behind);
+        // 2 秒补齐 128 tick：2 + 128/(2*64) = 3.0
+        assert!(
+            (suggested - 3.0).abs() < 0.01,
+            "2 倍速下的补偿应是 3.0，实际 {suggested}"
+        );
+    }
+
+    /// 2~3 tick 的小偏差（约 31~47 ms）应被慢慢吃掉，而不是判定为大偏差一次性 snap
+    #[test]
+    fn small_jitter_is_smoothed_not_snapped() {
+        let mut clock = TickClock::new(64.0);
+        clock.play(Duration::ZERO);
+        // 这一帧没有推进 delta，但墙钟走了 40 ms：理论落后 2.56 tick
+        let now = Duration::from_millis(40);
+        clock.advance(Duration::ZERO, now);
+        let target = clock.target_tick(now);
+        assert!(target > 2.0, "构造的落后量应大于 2 tick，实际 {target}");
+        assert!(
+            f64::from(clock.current_tick()) < target - 1.0,
+            "2.5 tick 的小偏差不该被一次性对齐：tick {} / target {target}",
+            clock.current_tick()
+        );
     }
 }
