@@ -349,8 +349,10 @@ fn check_radar_cover(path: &str, cs2_dir: Option<&std::path::Path>) -> Result<()
     let mut outside = Vec::new();
     for frame in &replay.frames {
         for player in &frame.players {
-            let px = (player.x * width as f32).round() as isize;
-            let py = ((1.0 - player.y) * height as f32).round() as isize;
+            // 归一化坐标按「像素中心」落到 0..width-1，边界上的 1.0 就是最后一列，不算 miss
+            let px = (player.x.clamp(0.0, 1.0) * (width - 1).max(1) as f32).round() as isize;
+            let py =
+                ((1.0 - player.y.clamp(0.0, 1.0)) * (height - 1).max(1) as f32).round() as isize;
             total += 1;
             let hit = px >= 0
                 && py >= 0
