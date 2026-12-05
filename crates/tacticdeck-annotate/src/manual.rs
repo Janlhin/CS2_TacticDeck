@@ -1,8 +1,13 @@
 //! 标注本体、命令与手册（含撤销栈）
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
+
+/// 标注可绑定的 slot 范围（与十人 POV 对齐）
+const MIN_SLOT: u8 = 1;
+const MAX_SLOT: u8 = 10;
 
 /// 一条标注：挂在某个回合的某段 tick 上，可选绑定某名选手
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,6 +92,7 @@ impl Manual {
 
     /// 落盘成 JSON（UTF-8、两空格缩进，方便人直接改）
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
+        validate_annotations(&self.annotations)?;
         let path = path.as_ref();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -107,14 +113,58 @@ impl Manual {
     }
 
     /// 从 JSON 字符串解析
+    ///
+    /// 手改过的 JSON 也要能挡住：id 唯一且非 0、区间自洽、slot 在 1..=10、颜色是 `#rrggbb`。
     pub fn from_json(text: &str) -> Result<Self> {
         let manual: Self = serde_json::from_str(text).context("手册 JSON 不合法")?;
+        validate_annotations(&manual.annotations)?;
         // next_id 落盘后可能落后于已有 id（手改过 JSON），这里往上抬到安全值
         let max_id = manual.annotations.iter().map(|a| a.id).max().unwrap_or(0);
         let mut manual = manual;
         manual.next_id = manual.next_id.max(max_id + 1);
         Ok(manual)
     }
+}
+
+/// 校验手册内的标注本体；只做结构与取值域，不核对 tick 是否落在回放区间内。
+fn validate_annotations(annotations: &[Annotation]) -> Result<()> {
+    let mut ids = HashSet::new();
+    for a in annotations {
+        if a.id == 0 {
+            bail!("标注 id 不能为 0（0 是新增命令的占位值）");
+        }
+        if !ids.insert(a.id) {
+            bail!("标注 id {} 重复出现", a.id);
+        }
+        if a.start_tick > a.end_tick {
+            bail!(
+                "标注 {} 的起始 tick {} 晚于结束 tick {}",
+                a.id,
+                a.start_tick,
+                a.end_tick
+            );
+        }
+        if let Some(slot) = a.slot
+            && !(MIN_SLOT..=MAX_SLOT).contains(&slot)
+        {
+            bail!(
+                "标注 {} 的 slot {slot} 不在 {MIN_SLOT}..={MAX_SLOT} 范围内",
+                a.id
+            );
+        }
+        if !is_hex_color(&a.color) {
+            bail!("标注 {} 的颜色 {} 不是 #rrggbb", a.id, a.color);
+        }
+    }
+    Ok(())
+}
+
+/// `#` 加六位十六进制，大小写都收
+fn is_hex_color(color: &str) -> bool {
+    let Some(hex) = color.strip_prefix('#') else {
+        return false;
+    };
+    hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// 撤销栈：`done` 是可重放的历史，`undone` 是被撤销、还能重做的命令
@@ -367,5 +417,52 @@ mod tests {
         let manual = Manual::from_json(text).unwrap();
         assert_eq!(manual.annotations[0].id, 7);
         assert!(manual.next_id >= 8);
+    }
+
+    #[test]
+    fn from_json_rejects_bad_annotation_bodies() {
+        let template =
+            |body: &str| format!(r##"{{"source":"demo.dem","annotations":[{body}],"nextId":1}}"##);
+        let one = |id: u64, color: &str, slot: Option<u8>| {
+            let slot_part = slot.map_or_else(String::new, |s| format!(r#","slot":{s}"#));
+            format!(
+                r#"{{"id":{id},"round":1,"startTick":{start},"endTick":{end},"text":"x"{slot_part},"color":"{color}"}}"#,
+                start = 10,
+                end = 20
+            )
+        };
+
+        // 起始晚于结束
+        let inverted =
+            r##"{"id":1,"round":1,"startTick":200,"endTick":100,"text":"x","color":"#ff8844"}"##;
+        let err = Manual::from_json(&template(inverted)).unwrap_err();
+        assert!(err.to_string().contains("晚于"), "{err}");
+
+        // slot 越界
+        let err = Manual::from_json(&template(&one(1, "#ff8844", Some(11)))).unwrap_err();
+        assert!(err.to_string().contains("slot 11"), "{err}");
+
+        // 颜色不是 #rrggbb
+        for bad in ["#fff", "ff8844", "#gg8844", "#ff88441"] {
+            let err = Manual::from_json(&template(&one(1, bad, None))).unwrap_err();
+            assert!(err.to_string().contains("颜色"), "{bad} 应被拒：{err}");
+        }
+
+        // id 重复
+        let dup = format!("{},{}", one(1, "#ff8844", None), one(1, "#ff8844", None));
+        let err = Manual::from_json(&template(&dup)).unwrap_err();
+        assert!(err.to_string().contains("重复"), "{err}");
+
+        // id 为 0（新增占位值不能落盘）
+        let err = Manual::from_json(&template(&one(0, "#ff8844", None))).unwrap_err();
+        assert!(err.to_string().contains("不能为 0"), "{err}");
+    }
+
+    #[test]
+    fn from_json_accepts_absent_slot_and_varied_case() {
+        let text = r##"{"source":"demo.dem","annotations":[
+            {"id":2,"round":1,"startTick":10,"endTick":10,"text":"","color":"#FFAA22"}
+        ],"nextId":1}"##;
+        Manual::from_json(text).unwrap();
     }
 }
