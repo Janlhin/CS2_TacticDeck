@@ -6,8 +6,5 @@ updates:
       interval: "weekly"
     open-pull-requests-limit: 5
 
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+# 前端依赖走 Bun（bun.lock），Dependabot 的 npm 生态只认 package-lock.json，
+# 每次都会因解析不到根清单而失败，因此这里不开 npm 条目。
