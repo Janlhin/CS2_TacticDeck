@@ -16,6 +16,8 @@ const RADAR_DIR: &str = "panorama/images/overheadmaps";
 const RESOURCE_HEADER_VERSION: u16 = 12;
 /// 只认这两类块：DATA 是内容块，其余块（RED2 等）跳过
 const BLOCK_DATA: u32 = 0x4154_4144; // "DATA"
+/// 单张雷达图 mip0 的内存上限：挡住伪造宽高带来的巨量分配
+const MAX_RADAR_BYTES: usize = 256 * 1024 * 1024;
 
 pub struct RgbaImage {
     pub width: u32,
@@ -131,10 +133,23 @@ fn bytes_per_pixel(format: u8) -> Result<usize> {
 fn mip0_size(width: u16, height: u16, format: u8) -> Result<usize> {
     let width = width as usize;
     let height = height as usize;
-    match block_size(format)? {
-        Some(block) => Ok(width.div_ceil(4) * height.div_ceil(4) * block),
-        None => Ok(width * height * bytes_per_pixel(format)?),
+    let size = match block_size(format)? {
+        Some(block) => width
+            .div_ceil(4)
+            .checked_mul(height.div_ceil(4))
+            .and_then(|blocks| blocks.checked_mul(block)),
+        None => {
+            let bpp = bytes_per_pixel(format)?;
+            width
+                .checked_mul(height)
+                .and_then(|pixels| pixels.checked_mul(bpp))
+        }
     }
+    .context("雷达图尺寸溢出")?;
+    if size > MAX_RADAR_BYTES {
+        bail!("雷达图 mip0 需要 {size} 字节，超过上限 {MAX_RADAR_BYTES}");
+    }
+    Ok(size)
 }
 
 /// VTEX 字节 → RGBA 像素（只解 mip 0）
@@ -150,7 +165,8 @@ pub fn decode_vtex(bytes: &[u8]) -> Result<RgbaImage> {
         tail[..expected].to_vec()
     } else {
         // 引擎的块数据可能比 mip0 理论长度多出几十到几百字节，缓冲给两倍再截断
-        let mut decoded = lz4_flex::decompress(tail, expected * 2).context("LZ4 解压雷达图失败")?;
+        let budget = expected.checked_mul(2).context("LZ4 缓冲长度溢出")?;
+        let mut decoded = lz4_flex::decompress(tail, budget).context("LZ4 解压雷达图失败")?;
         decoded.truncate(expected);
         decoded
     };
