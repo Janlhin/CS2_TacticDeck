@@ -51,7 +51,9 @@ function Fail([string]$Message) { throw $Message }
 
 # 已跟踪 + 未跟踪（排除 .gitignore）——只看 ls-files 会漏掉尚未 git add 的散落文件
 function Get-RepoFiles {
-    @(& git -C $repo ls-files --cached --others --exclude-standard)
+    $files = & git -C $repo ls-files --cached --others --exclude-standard
+    if ($LASTEXITCODE -ne 0) { Fail "git ls-files 失败（退出码 $LASTEXITCODE）" }
+    @($files)
 }
 
 # ---------------------------------------------------------------- 1. 五个文档
@@ -185,7 +187,9 @@ if (-not $NoDocCommands) {
         if ($blocks.Count -eq 0) { Fail 'README 无 powershell 代码块' }
         foreach ($b in $blocks) {
             $cmd = $b.Groups[1].Value.Trim()
-            if ($cmd -match 'bun run verify') { continue }   # 递归入口，由外层 verify 自身保证
+            # 递归入口：任何一行以 bun (run) verify* 或 pwsh ...verify.ps1 开头都跳过，
+            # 否则 verify:fast / 带参数的 verify 会把当前脚本再拉起来一次
+            if ($cmd -match '(?m)^\s*(?:bun\s+(?:run\s+)?verify|pwsh[^\r\n]*scripts[/\\]verify\.ps1)') { continue }
             Push-Location -LiteralPath $repo
             try {
                 $out = & pwsh -NoLogo -NoProfile -Command $cmd 2>&1
