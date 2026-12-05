@@ -10,6 +10,7 @@ import {
   visibleCoverRange,
   type TrackManifest,
 } from '../src/replay/tracks.ts';
+import { tickFromVideoTime, videoTimeFromTick } from '../src/replay/sync.ts';
 import { useAppStore } from '../src/store/appStore.ts';
 
 /** 构造一份假清单：路径字符串均为占位，不指向仓库内任何真实封面或视频文件 */
@@ -197,4 +198,18 @@ test('空态：未注入清单时纯函数不崩', () => {
 
   const range = visibleCoverRange(0, 90, 180, 0, 2);
   if (range.end !== -1) throw new Error('空清单封面区间应为空');
+});
+
+test('同步接线：轨内 tick ↔ 秒映射与端点夹紧（纯函数，不渲染 DOM）', () => {
+  const manifest = buildFakeManifest(3);
+  const track = manifest.tracks[0];
+  if (!track) throw new Error('假清单应含轨');
+
+  const atHalf = videoTimeFromTick(track, 320, manifest.tickRate);
+  if (Math.abs(atHalf.seconds - 5) > 1e-9) throw new Error('320 tick @64 应为 5 秒');
+  const back = tickFromVideoTime(track, atHalf.seconds, manifest.tickRate);
+  if (back.tick !== 320) throw new Error('5 秒应映射回 320 tick');
+
+  const clamped = videoTimeFromTick(track, track.endTick + 50, manifest.tickRate);
+  if (clamped.tick !== track.endTick || !clamped.clamped) throw new Error('终点外应夹紧到 endTick');
 });

@@ -24,18 +24,41 @@ jobs:
         with:
           bun-version-file: .bun-version
 
+      # Bun 全局下载缓存：key 随 bun.lock 哈希变化，锁文件不变即命中；
+      # 命中后 bun install --frozen-lockfile 只补缺失项，不解压已缓存包。
+      - name: Cache Bun
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
       - name: Install
         run: bun install --frozen-lockfile
         shell: pwsh
 
-      - name: Install cargo-deny
-        run: cargo install cargo-deny --version 0.22.1 --locked
-        shell: pwsh
+      # Rust 缓存：Swatinem/rust-cache@v2（MIT）。本仓库 Cargo.toml 在 workspace 根，
+      # 成员为 src-tauri 与 crates/*，编译产物统一输出到根目录 target/；
+      # action 自动把 Cargo.lock 与各 Cargo.toml 纳入缓存 key，并缓存
+      # ~/.cargo/registry、~/.cargo/git 与 workspace target/。
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
 
-      - name: License scan
+      # cargo-deny 改用预编译二进制下载（taiki-e/install-action，MIT），
+      # 不再在 CI 现场 cargo install 编译；版本仍锁定 0.22.1。
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.1
+
+      - name: License scan (Rust)
         run: cargo deny --config config/deny.toml check licenses
         shell: pwsh
 
+      # 前端依赖许可扫描（web/license-scan）在 bun run verify 内执行：
+      # scripts/verify.ps1 → scripts/license-web.ps1，配置 config/web-licenses.json；
+      # license-checker-rseidelsohn 已由上方 bun install 装入，无需额外步骤。
       - name: Verify
         run: bun run verify
         shell: pwsh

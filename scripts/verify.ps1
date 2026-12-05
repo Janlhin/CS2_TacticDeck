@@ -136,6 +136,14 @@ Invoke-Step 'scripts/baseline' {
     '0 个 .cmd/.bat；脚本未调用 cmd / powershell'
 }
 
+# ---------------------------------------------------------------- 5b. 前端依赖许可扫描
+Invoke-Step 'web/license-scan' {
+    $licenseScript = Join-Path $repo 'scripts/license-web.ps1'
+    & pwsh -NoLogo -NoProfile -File $licenseScript
+    if ($LASTEXITCODE -ne 0) { Fail "前端依赖许可扫描退出码 $LASTEXITCODE" }
+    '前端依赖许可扫描通过（config/web-licenses.json）'
+}
+
 # ---------------------------------------------------------------- 6. 文档格式
 Invoke-Step 'docs/format' {
     $md = (Get-RepoFiles) | Where-Object { $_ -match '\.md$' }

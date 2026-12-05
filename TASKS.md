@@ -109,6 +109,18 @@
 |---|---|---|---|---|---|
 | T-12 | Windows 安装包 + 冷启动 < 3 s | `bun run build` → 0；`pwsh -NoLogo -NoProfile -File scripts/cold-start.ps1` → 0（每轮独立判定，全部 < 3000 ms） | 完成 | 2026-11-16 | 2026-11-27 |
 
+## S6 复用与工程补强
+
+| 编号 | 目标 | 完成判据（命令 → 退出码） | 状态 | 创建时间 | 完成时间 |
+|---|---|---|---|---|---|
+| C-01 | 移植 CSDM（akiver/cs-demo-manager，MIT）批次 A：类型 14 个 + 序列编排 6 个 + 本地 `settings.ts` / `adapter.ts`，全部带版权头与 `Adapted … @ b0d3258` | `bun run test:web` → 0，且 `tests/csdm-sequences.test.ts` 12 条全绿（合并阈值同 tick→1 条、2 s→合并、30 s→2 条；start 钳 ≥1、end 钳 ≤tickCount）；MIT 全文见 `docs/licenses/csdm-MIT.txt` | 完成 | 2026-11-29 | 2026-11-29 |
+| C-02 | 按真实代码重建 CSDM 复用清单（批次 B/C/不搬清单均改用实测行数） | `pwsh -NoLogo -NoProfile -File scripts/csdm-inventory.ps1` → 0（参考克隆 HEAD = `b0d3258`、批次 A 文件齐备、禁止目录未入库） | 完成 | 2026-11-29 | 2026-11-29 |
+| W-09 | 前端（npm/bun）依赖许可扫描并入 `bun run verify` 与 CI | 正例：`pwsh -NoLogo -NoProfile -File scripts/license-web.ps1` → 0（525 个包，含 1 条自有包 exception）；负例：GPL-3.0-or-later / UNKNOWN / `MIT AND GPL-3.0-or-later` 三条临时依赖 → 1（三条全被拒） | 完成 | 2026-11-29 | 2026-11-29 |
+| W-10 | CI 缓存 Rust `target/` 与 bun 依赖，`cargo-deny` 改预编译下载 | 改前基线：最近 8 次成功运行均值 513.75 s（≈8 m 34 s，`Install cargo-deny` 单步 2 m 43 s–3 m 09 s）；改后实测 run `46214068855`：冷缓存首轮 402.0 s（该步 3 s，`Verify` 287 s 因无缓存现场编译），同提交重跑热缓存 153.0 s（`Cache Bun` 29 s / `Cache Rust` 27 s 均命中，`Install cargo-deny` 2 s，`Verify` 43 s），较基线 -360.75 s（-70.2%）；`gh run list` 首条 `conclusion=success` | 完成 | 2026-11-29 | 2026-11-29 |
+| W-11 | README 阶段表与台账漂移修正（S0/S1/S3 状态、S1 补 T-17） | 纯文档：README 阶段表与 `TASKS.md` 的 S0/S1/S3 状态一致 | 完成 | 2026-11-29 | 2026-11-29 |
+| T-18 | 真实媒体接入：ffmpeg 现场生成占位 mp4，浏览器实测解码 / 单挂载 / 切主 / seek | `pwsh -NoLogo -NoProfile -File scripts/media-smoke.ps1` → 0；实测首帧 9.80–10.20 ms、切主首帧 4.50–4.60 ms、切主全程 46.00–46.60 ms、`<video>` 元素数恒为 1、seek 后 `currentTime` 回算 tick 偏差 0 | 完成 | 2026-11-29 | 2026-11-29 |
+| T-19 | 2D 与视频按 tick 同播同步层（tick↔秒映射 / 漂移 / seek 规划） | `bun run test:web` → 0（`tests/sync.test.ts` 8 条）；帧网格量化误差 30 fps 1.067 tick（16.67 ms）、60 fps 0.533 tick，往返 0 tick；容差 2 tick ≈ 31.25 ms @64 tick/s | 完成 | 2026-11-29 | 2026-11-29 |
+
 ---
 
 ## 待裁决清单

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { videoTimeFromTick } from '../replay/sync.ts';
 import {
   mountedVideoSlots,
   selectTrack,
@@ -29,15 +30,20 @@ type Props = {
   onSelect: (slot: number) => void;
   /** 拉取清单失败时的可见提示；成功为 null */
   error?: string | null;
+  /** 当前播放头 tick；null 表示未接同步层。暂停态据此把主轨视频定位到对应位置 */
+  tick: number | null;
+  /** 是否在播放；播放中不反向改写 currentTime，避免与原生播放竞争 */
+  playing: boolean;
 };
 
 /**
  * T-07 视频条：上方主视频区只挂当前主轨一路 `<video>`，下方横向封面条按可见区间懒渲染。
  * 本轮不加载真实媒体：封面 / 视频路径都来自清单数据，组件不硬编码任何媒体 URL。
  */
-export function VideoBar({ manifest, index, activeSlot, onSelect, error = null }: Props) {
+export function VideoBar({ manifest, index, activeSlot, onSelect, error = null, tick, playing }: Props) {
   // hooks 必须先于提前 return 调用：空态分支也走同一组件实例
   const listRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [scrollOffset, setScrollOffset] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(COVER_VIEWPORT_FALLBACK);
 
@@ -54,6 +60,20 @@ export function VideoBar({ manifest, index, activeSlot, onSelect, error = null }
     observer.observe(container);
     return () => observer.disconnect();
   }, []);
+
+  // 暂停态按共享 tick 定位主轨视频；播放中不反向改写，避免与原生播放竞争。
+  // 切主后 activeTrack 变化，本效果重跑，新元素按当前 tick 落到对应秒数。
+  useEffect(() => {
+    if (playing || tick === null || !manifest) return;
+    const track = selectTrack(index, activeSlot);
+    const video = videoRef.current;
+    if (!track || !video) return;
+    const { seconds } = videoTimeFromTick(track, tick, manifest.tickRate);
+    // 差超过半帧（0.05 s）才改写，避免每帧把视频钉在同一位置触发无谓 seek
+    if (Math.abs(video.currentTime - seconds) > 0.05) {
+      video.currentTime = seconds;
+    }
+  }, [playing, tick, manifest, index, activeSlot]);
 
   if (!manifest) {
     return (
@@ -90,12 +110,13 @@ export function VideoBar({ manifest, index, activeSlot, onSelect, error = null }
       <div className="video-bar-stage">
         {activeTrack ? (
           <video
+            ref={videoRef}
             className="video-bar-main"
             playsInline
             preload="none"
             poster={activeTrack.cover}
             src={activeTrack.video}
-            // 本轮无真实录制，不自动播放；对齐播放由后续同步层接管
+            // 不自动播放、不带声音；暂停态定位由上方同步效果接管，播放对齐仍属后续同步层
             muted
           />
         ) : (

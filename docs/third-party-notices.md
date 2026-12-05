@@ -14,7 +14,7 @@
 | `demoparser` | github.com/LaihoE/demoparser | MIT | tick / 事件解析（sidecar） | Rust 核心未发布到 crates.io，只能走 Py/Node/WASM 绑定 |
 | `demoinfocs-golang` | github.com/markus-wa/demoinfocs-golang | MIT | 字段语义参照（Go） | 不进入运行时 |
 | `awpy` | github.com/pnxenopoulos/awpy | MIT | 算法口径验证（Python） | 不进入运行时 |
-| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 不 fork 其产品；仅取所需逻辑 |
+| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 实际搬运批次 A 见 `docs/csdm-reuse-plan.md`；MIT 全文见 `docs/licenses/csdm-MIT.txt` |
 | `advancedfx`（HLAE） | github.com/advancedfx/advancedfx | MIT（**子模块除外**） | demo 相机与 tick 命令 | **外部工具调用，不内嵌**；子模块需逐项核许可 |
 | `PixiJS` | github.com/pixijs/pixijs | MIT | 2D 画布 | — |
 | `Three.js` | github.com/mrdoob/three.js | MIT | 3D 视图（M2） | — |
@@ -25,6 +25,8 @@
 | `Zustand` | github.com/pmndrs/zustand | MIT | 状态管理 | — |
 | `FFmpeg` | ffmpeg.org | LGPL 2.1+（默认构建） | 编码 / 封装 | **仅启用 nvenc / amf / mf + aac**；启用 GPL 组件会使整个产品转为 GPL，禁止 |
 | `cargo-deny` | crates.io（github.com/EmbarkStudios/cargo-deny） | MIT OR Apache-2.0 | 构建 / CI 期 Rust 依赖许可扫描 | 仅工具链，不进入运行时；版本锁定 0.22.1，配置见 `config/deny.toml` |
+| `license-checker-rseidelsohn` | npm（github.com/RSeidelsohn/license-checker-rseidelsohn） | BSD-3-Clause | 前端依赖许可扫描 | 仅工具链，不进入运行时；配置见 `config/web-licenses.json` |
+| `puppeteer-core` | npm（github.com/puppeteer/puppeteer） | Apache-2.0 | 真实媒体的浏览器冒烟验证 | 仅开发期、不进入运行时；不随包分发 Chromium，连接本机已装浏览器 |
 
 ## 2. 仅作参考，不复制代码
 
@@ -48,7 +50,7 @@
 ## 4. 风险提示
 
 - **HLAE 与 VAC**：HLAE 官方声明其为"技术意义上的 hack"，加入受 VAC 保护的服务器大概率被封。本项目只在离线 demo 模式调用，并在 UI 中显著提示。
-- **许可证传染**：新增任何依赖前先查许可证。Rust 侧已接入 `cargo deny`（0.22.1，配置 `config/deny.toml`；本地验收与 CI 均执行 `cargo deny --config config/deny.toml check licenses`）。判定口径：allow 列表只收录依赖图中实际出现的宽松许可，列入却未被任何 crate 使用的许可直接判失败；copyleft（AGPL）不进全局 allow，仅按包名对本仓库自有 crate 经 exceptions 授权，第三方依赖出现 AGPL/GPL 系列一律拒绝。npm 依赖许可检查尚未接入，留待后续任务。
+- **许可证传染**：新增任何依赖前先查许可证。Rust 侧已接入 `cargo deny`（0.22.1，配置 `config/deny.toml`；本地验收与 CI 均执行 `cargo deny --config config/deny.toml check licenses`）。判定口径：allow 列表只收录依赖图中实际出现的宽松许可，列入却未被任何 crate 使用的许可直接判失败；copyleft（AGPL）不进全局 allow，仅按包名对本仓库自有 crate 经 exceptions 授权，第三方依赖出现 AGPL/GPL 系列一律拒绝。前端（npm/bun）依赖由 `license-checker-rseidelsohn` 扫描，配置 `config/web-licenses.json`，本地验收与 CI 均由 `bun run verify` 内的 `web/license-scan` 步骤执行；口径与 Rust 侧一致：未识别/缺失许可一律判失败。
 - **更正机制**：若发现本项目使用了某组件却未在此登记，或对许可状态的判断有误，请开 issue，我们会修正并更新本文件。
 
 ## 5. 与本项目 AGPL-3.0-or-later 的兼容性
