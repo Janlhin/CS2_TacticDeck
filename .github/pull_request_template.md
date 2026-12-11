@@ -4,7 +4,7 @@
 
 ## 验证命令与证据
 
-<!-- 本地实际跑过的命令与结果，例如 deno task verify /
+<!-- 本地实际跑过的命令与结果，例如 bun run verify / bun run facts /
      pwsh -File ./scripts/check-syntax.ps1，贴退出码与关键输出。
      没跑过的检查不要写"已通过"。 -->
 

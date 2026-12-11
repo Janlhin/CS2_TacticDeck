@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | `LiteReplay-2.0-Editor4.zip`（源码发布包） | 官方源码仓库已公开：<https://github.com/MikaW21/LiteReplay>（MIT）。同源核对提交 `fc23672`（Release LiteReplay 2.0 Editor Preview 4） | 2.0 Editor Preview 4 | `74C747962F74FB81E586A192663E8685A4BF81E58B12FA47A0CF8603079C9400` | 抓屏与编码层的源码参考；同源核对 | MIT（可改、可分发，保留版权与许可声明） |
 | `LiteReplay.exe`（发行包内二进制） | 同上（微信发行包，2026-11-15） | 2.0 Editor Preview 4 | `9592D7CBEAAFA668CA78F617F6DE1E0F964CA841687840321AD005FE41C474E7` | 与源码包做同源校验（哈希一致） | MIT |
-| `LiteReplay_Source`（本地源码快照） | 由上述源码包解压而来；已与上游 `main` 文件树逐项比对，仅差上游后续新增的 6 张 README 截图 | 2.0 Editor Preview 4 | 211 文件 / 48314308 B；`SHA256SUMS` 209 行与上游逐字节一致 | 引擎行为的逐文件取证 | MIT（上游仓库公开后确认） |
+| `LiteReplay_Source`（本地源码快照） | 由上述源码包解压而来；已与上游 `main` 文件树逐项比对，仅差上游后续新增的 6 张 README 截图 | 2.0 Editor Preview 4 | 211 文件；`SHA256SUMS` 209 行与上游逐字节一致（字节总数随解压工具与换行符变化，不登记） | 引擎行为的逐文件取证 | MIT（上游仓库公开后确认） |
 | `source2-demo`（crate） | <https://docs.rs/source2-demo> | 0.5.11 | 未获取（由 `Cargo.lock` 锁定版本，未做本地哈希） | CS2 demo 解析（S0 主路径） | MIT OR Apache-2.0（二者择一） |
 
 ## 计划引入（尚未获取）
@@ -23,27 +23,29 @@
 
 ## 构建与运行时依赖（由 `package.json` / `Cargo.lock` 锁定）
 
-本表只登记主依赖的许可结论；版本以锁文件为准，升级随锁文件变化，不在本表逐次追写。根 `Cargo.toml` 建立 workspace 后，`Cargo.lock` 随根目录走，成员为 `src-tauri` 与 `crates/tacticdeck-probe`。
+本表只登记主依赖的许可结论；**版本列写的是声明约束，不是解析版本**——权威源是 `package.json` 与各 `Cargo.toml`，解析版本以 `bun.lock` / `Cargo.lock` 为准，升级随锁文件变化，不在本表逐次追写。根 `Cargo.toml` 的 workspace 成员为 `src-tauri` 与 `crates/tacticdeck-{probe,map,sync,annotate,record}` 共 6 个，`Cargo.lock` 随根目录走。
 
-| 名称 | 版本 | 用途 | 许可结论 |
+| 名称 | 声明约束（权威源） | 用途 | 许可结论 |
 |---|---|---|---|
-| `tauri` + `tauri-build`（crate） | 2.12.x / 2.7.x | 桌面壳与构建脚本 | MIT OR Apache-2.0 |
-| `winreg`（crate，仅 Windows） | 0.55.x | 读 Steam 安装路径以定位本机 CS2 | MIT OR Apache-2.0 |
-| `react` / `react-dom` | 19.3.1 | 前端框架 | MIT |
-| `zustand` | 5.1.0 | 状态层 | MIT |
-| `pixi.js` | 8.23.0 | 2D 画布 | MIT |
-| `vite` / `@vitejs/plugin-react` | 8.3.8 / 6.3.0 | 构建与开发服务器 | MIT |
-| `typescript` | 7.0.2 | 类型检查 | Apache-2.0 |
-| `sass` | 1.108.2 | SCSS 编译 | MIT |
-| `@tauri-apps/api` | 2.12.4 | 前端调用 Rust 桥 | MIT OR Apache-2.0 |
-| `markdownlint-cli2` / `markdown-link-check` | 0.24.1 / 3.15.0 | 文档校验 | MIT / ISC |
-| `remark-cli` / `remark-validate-links` | 12.0.1 / 13.1.0 | 锚点与相对链接校验 | MIT |
-| `@commitlint/*` / `husky` / `lint-staged` | 21.x / 9.1.7 / 17.6.1 | 提交门禁 | MIT |
-| `cargo-deny`（crate，CI 工具） | 0.22.1 | Rust 依赖许可扫描（不进入运行时） | MIT OR Apache-2.0 |
+| `tauri` + `tauri-build`（crate） | `2.12` / `2.7`（`src-tauri/Cargo.toml`） | 桌面壳与构建脚本 | MIT OR Apache-2.0 |
+| `winreg`（crate，仅 Windows） | `0.55`（`crates/tacticdeck-probe`、`crates/tacticdeck-map`） | 读 Steam 安装路径以定位本机 CS2 | MIT OR Apache-2.0 |
+| `react` / `react-dom` | `^19.3.1`（`package.json`） | 前端框架 | MIT |
+| `zustand` | `^5.1.0` | 状态层 | MIT |
+| `pixi.js` | `^8.23.0` | 2D 画布 | MIT |
+| `vite` / `@vitejs/plugin-react` | `^8.3.8` / `^6.3.0` | 构建与开发服务器 | MIT |
+| `typescript` | `^7.0.2` | 类型检查 | Apache-2.0 |
+| `sass` | `^1.108.2` | SCSS 编译 | MIT |
+| `@tauri-apps/api` | `^2.12.4` | 前端调用 Rust 桥 | MIT OR Apache-2.0 |
+| `markdownlint-cli2` / `markdown-link-check` | `^0.24.1` / `^3.15.0` | 文档校验 | MIT / ISC |
+| `remark-cli` / `remark-validate-links` | `^12.0.1` / `^13.1.0` | 锚点与相对链接校验 | MIT |
+| `@commitlint/cli` + `@commitlint/config-conventional` | `^21.2.4` | 提交信息门禁 | MIT |
+| `cargo-deny`（crate，CI 工具） | `0.22.1`（`.github/workflows/verify.yml` 安装命令固定） | Rust 依赖许可扫描（不进入运行时） | MIT OR Apache-2.0 |
 
-## 本地参考源码（浅克隆，位于仓库外 `D:\Projects\_refs`，不入库）
+提交钩子不引依赖：`bun run hooks` 直接 `git config core.hooksPath .husky`，钩子脚本在 `scripts/hooks/`。
 
-只作阅读与比对，不进入本仓库的版本控制；如需复用代码，先按上表登记并核对许可。
+## 本地参考源码（浅克隆，位于仓库外，不入库）
+
+只作阅读与比对，不进入本仓库的版本控制；如需复用代码，先按上表登记并核对许可。克隆放在本机哪个目录不入库、也不在文档里写死——路径随机器和清理习惯变化，写死就是一条注定过期的派生事实；复现时按上表的 URL 与 HEAD 重新浅克隆即可。
 
 | 名称 | 来源 URL | 版本 | SHA256 | 用途 | 许可结论 |
 |---|---|---|---|---|---|

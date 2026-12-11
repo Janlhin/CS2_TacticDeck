@@ -1,10 +1,10 @@
 [package]
 name = "cs2-tacticdeck"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "本地优先的 CS2 多 POV 战术复盘工作台"
 license.workspace = true
-rust-version = "1.90"
+rust-version.workspace = true
 
 [lib]
 name = "cs2_tacticdeck_lib"
