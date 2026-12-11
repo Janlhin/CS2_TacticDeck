@@ -144,6 +144,22 @@ Invoke-Step 'docs/format' {
     "$($md.Count) 个 Markdown 文件，无 .adoc 并存"
 }
 
+# ---------------------------------------------------------------- 6b. 派生事实对账
+Invoke-Step 'facts/reconcile' {
+    $factsScript = Join-Path $repo 'scripts/facts.ps1'
+    if (-not (Test-Path -LiteralPath $factsScript)) { Fail '缺少 scripts/facts.ps1' }
+    $out = & pwsh -NoLogo -NoProfile -File $factsScript -Repo $repo 2>&1
+    $text = ($out | Out-String).Trim()
+    $lines = @($text -split "`r?`n")
+    $checked = @($lines | Where-Object { $_ -match '^\[(PASS|FAIL)' }).Count
+    if ($LASTEXITCODE -ne 0) {
+        # 差异明细由 facts.ps1 自己打印，这里只带出摘要，避免把整份清单塞进一行
+        $brief = @($lines | Where-Object { $_ -match '^\s+- ' }) -join ' ;; '
+        Fail "派生事实与权威源不一致：$brief"
+    }
+    "$checked 组检查全部一致（版本串、技术栈、文档路径、命令行开关、文档索引、基线）"
+}
+
 # ---------------------------------------------------------------- 7. 文档 lint
 Invoke-Step 'docs/lint' {
     $entry = Join-Path $repo 'node_modules/markdownlint-cli2/markdownlint-cli2.mjs'
@@ -157,14 +173,16 @@ Invoke-Step 'docs/lint' {
 Invoke-Step 'docs/links-internal' {
     $entry = Join-Path $repo 'node_modules/remark-cli/cli.js'
     if (-not (Test-Path -LiteralPath $entry)) { Fail '未安装 remark-cli（先运行 bun install）' }
-    $targets = @('README.md', 'AGENTS.md', 'DECISIONS.md', 'TASKS.md', 'MANIFEST.md', 'docs/engineering-standards.md', 'docs/third-party-notices.md', 'docs/replay-json-fields.md')
+    # 全部受版本控制的 Markdown 都过一遍：写死文件清单会漏掉新加的文档（漏掉的链接等于没查）
+    $targets = @(Get-RepoFiles | Where-Object { $_ -match '\.md$' } | Sort-Object)
+    if ($targets.Count -eq 0) { Fail '没有可校验的 Markdown 文件' }
     $out = & bun $entry --frail --quiet --use remark-validate-links @targets 2>&1
     $text = ($out | Out-String).Trim()
     # remark-cli 在部分环境下即使有 warning 也返回 0，因此以输出内容为准
     if ($LASTEXITCODE -ne 0 -or $text -match 'missing-heading|Cannot find|missing-file') {
         Fail "锚点或相对链接失效：$text"
     }
-    '锚点与相对链接全部可达'
+    "$($targets.Count) 个 Markdown 文件：锚点与相对链接全部可达"
 }
 
 # ---------------------------------------------------------------- 9. 外链

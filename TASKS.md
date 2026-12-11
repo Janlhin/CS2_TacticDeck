@@ -18,6 +18,7 @@
 | W-06 | 许可扫描接入 CI（`cargo deny` / 依赖许可检查） | `cargo deny --config config/deny.toml check licenses` → 0（cargo-deny 0.22.1 的 `--config` 是顶层选项，须前置；allow 多列未用许可或 exceptions 多列未用包即退出码 4） | 完成 | 2026-11-16 | 2026-11-27 |
 | W-07 | 技术栈骨架：Tauri 2 壳 + React 19 前端 + Pixi 画布占位 | `bun run verify` → 0（含 rust 的 fmt / clippy / test 三段）；`vite build` → 0 | 完成 | 2026-11-16 | 2026-11-16 |
 | W-08 | 前端工具链由 Deno 2.9.8 切到 Bun 1.4.4（Deno 官方 2026-10-09 宣布一年后停止运行时开发） | `bun run verify` → 0；`bun run test:web` → 0；`bun run build:web` → 0 | 完成 | 2026-11-18 | 2026-11-18 |
+| W-09 | 派生事实对账接入唯一验收入口：版本串、技术栈与锁文件、文档内路径、README 命令行开关、文档索引双向闭合、存量基线上限 | `bun run facts` → 0；`bun run verify` → 0（含 `facts/reconcile` 步骤）；故意把 README 技术栈版本改错后 `bun run facts` → 1（实测：Tauri 2.12.5 / Rust 1.99.1 两处报不一致，退出码 1） | 完成 | 2026-12-12 | 2026-12-12 |
 
 ## 参考源码取证
 
