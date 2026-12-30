@@ -1,28 +1,58 @@
 //! `tacticdeck-record` 可执行入口：阶段一只提供 `--self-test`，在不触碰真实录像、
 //! 不发起任何真实采集的前提下，跑一遍编排与元数据的纯逻辑自检。
 //!
-//! 退出码：全部通过 0；任一项失败 1；未知参数 2。
+//! 退出码（统一语义）：全部通过 0；自检任一项失败 1；CLI 参数错误（含非 UTF-8）2。
 
+use std::ffi::OsString;
 use std::process::ExitCode;
 use tacticdeck_record::{
     Collector, CollectorError, FakeClock, HANDOFF_BUDGET_MS, HandoffFailure, HandoffMachine,
     HandoffOutcome, PassRequest, RecordMetadata, RecordStep, RecordingInterval, ReplaySummary,
     ScriptedParser, TICK_ALIGNMENT_TOLERANCE, UndecidedCollector, check_first_frame_alignment,
-    metadata_file_name, pass_specs, plan_round, video_file_name,
+    metadata_file_name, parse_metadata_round, parse_video_file_name, pass_specs, plan_round,
+    video_file_name,
 };
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+const EXIT_OK: u8 = 0;
+const EXIT_SELF_TEST_FAILED: u8 = 1;
+const EXIT_BAD_ARGS: u8 = 2;
+
+/// CLI 解析结果：要么跑自检，要么返回参数错误文案（统一以退出码 2 退出）
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CliCommand {
+    SelfTest,
+    Error(String),
+}
+
+/// 使用 `args_os` 解析参数，避免非 UTF-8 参数触发 `env::args()` panic。
+fn parse_cli<I>(args: I) -> CliCommand
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let args: Vec<OsString> = args.into_iter().collect();
     match args.as_slice() {
-        [] => {
-            eprintln!("用法：tacticdeck-record --self-test");
-            ExitCode::from(2)
+        [] => CliCommand::Error("用法：tacticdeck-record --self-test".to_string()),
+        [only] if only == "--self-test" => CliCommand::SelfTest,
+        [first, rest @ ..] if first == "--self-test" => {
+            let tail: Vec<String> = rest
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            CliCommand::Error(format!("--self-test 不接受额外参数：{}", tail.join(" ")))
         }
-        [first] if first == "--self-test" => self_test(),
-        [first, ..] => {
-            eprintln!("未知参数：{first}");
-            ExitCode::from(2)
-        }
+        [first, ..] => CliCommand::Error(format!("未知参数：{}", first.to_string_lossy())),
+    }
+}
+
+fn bad_args(message: &str) -> ExitCode {
+    eprintln!("{message}");
+    ExitCode::from(EXIT_BAD_ARGS)
+}
+
+fn main() -> ExitCode {
+    match parse_cli(std::env::args_os().skip(1)) {
+        CliCommand::SelfTest => self_test(),
+        CliCommand::Error(message) => bad_args(&message),
     }
 }
 
@@ -112,6 +142,7 @@ fn self_test() -> ExitCode {
         plan.tasks.len() == 3,
         &task_lines.join("; "),
     ));
+    let alignment_base = plan.interval.start_tick;
     match check_first_frame_alignment(&plan) {
         Ok(()) => mark(check(
             "首帧对齐 ±2",
@@ -119,32 +150,46 @@ fn self_test() -> ExitCode {
             &format!(
                 "{} 遍首帧均落在 tick {}（±2）",
                 plan.tasks.len(),
-                interval.start_tick
+                alignment_base
             ),
         )),
         Err(error) => mark(check("首帧对齐 ±2", false, &error.to_string())),
     }
+    // 全部轨整体偏移时，以区间起点为基准必须拒绝（不能依赖首条任务自身 tick）
+    let mut drifted = plan.clone();
+    for task in &mut drifted.tasks {
+        task.metadata_entry.first_tick = alignment_base + 154;
+    }
+    mark(check(
+        "首帧对齐拒绝整体漂移",
+        check_first_frame_alignment(&drifted).is_err(),
+        &format!("全部轨首帧偏离区间起点 {alignment_base} 必须失败"),
+    ));
 
     // 3. 命名规则：恒定、补零、非法字符清洗
     let video_slot1 = video_file_name("de_mirage", 4, 1);
     let video_slot10 = video_file_name("de_mirage", 4, 10);
+    let video_round99 = video_file_name("de_mirage", 99, 1);
+    let video_round100 = video_file_name("de_mirage", 100, 1);
     let metadata_name = metadata_file_name("de_mirage", 4);
     let dirty = video_file_name("de/mirage:ct?|x", 2, 8);
     let determinism = video_slot1 == video_file_name("de_mirage", 4, 1);
-    let no_ambiguity = video_slot1 < video_slot10;
+    let no_ambiguity = video_slot1 < video_slot10 && video_round99 < video_round100;
     let clean = ['<', '>', ':', '"', '/', '\\', '|', '?', '*']
         .iter()
         .all(|illegal| !dirty.contains(*illegal));
+    let parses = parse_video_file_name(&video_round100) == Some(("de_mirage".to_string(), 100, 1))
+        && parse_metadata_round(&metadata_name) == Some(("de_mirage".to_string(), 4));
     mark(check("命名恒定", determinism, &video_slot1));
     mark(check(
         "命名补零无排序歧义",
         no_ambiguity,
-        &format!("{video_slot1} < {video_slot10}"),
+        &format!("{video_slot1} < {video_slot10}，{video_round99} < {video_round100}"),
     ));
     mark(check("命名清洗非法字符", clean, &dirty));
     mark(check(
         "元数据文件名",
-        metadata_name == "de_mirage_round04_meta.json",
+        metadata_name == "de_mirage_round0004_meta.json" && parses,
         &metadata_name,
     ));
 
@@ -202,6 +247,42 @@ fn self_test() -> ExitCode {
         "元数据拒绝重复 slot",
         duplicate.validate().is_err(),
         "同 slot 两条轨应校验失败",
+    ));
+
+    let mut spread = metadata.clone();
+    spread.tracks[1].first_tick = spread.start_tick + 154;
+    mark(check(
+        "元数据拒绝跨轨首帧极差超 ±2",
+        spread.validate().is_err(),
+        "两轨 first_tick 相差 154 应失败",
+    ));
+    let mut bad_seek = metadata.clone();
+    bad_seek.tracks[0].seek_tick = bad_seek.start_tick + 1;
+    mark(check(
+        "元数据拒绝 seek_tick 偏离起点",
+        bad_seek.validate().is_err(),
+        "seek_tick 必须等于 start_tick",
+    ));
+    let mut bad_slot_file = metadata.clone();
+    bad_slot_file.tracks[0].video_file = video_file_name("de_mirage", 4, 2);
+    mark(check(
+        "元数据拒绝 video_file 槽位不符",
+        bad_slot_file.validate().is_err(),
+        "_slotNN 必须与 track.slot 一致",
+    ));
+    let mut control_char = metadata.clone();
+    control_char.tracks[0].video_file = "a\0b.mp4".to_string();
+    mark(check(
+        "元数据拒绝控制字符与 NUL",
+        control_char.validate().is_err(),
+        "含 NUL 的文件名应失败",
+    ));
+    let mut reserved = metadata.clone();
+    reserved.tracks[0].video_file = "CON.mp4".to_string();
+    mark(check(
+        "元数据拒绝 Windows 保留设备名",
+        reserved.validate().is_err(),
+        "CON.mp4 应失败",
     ));
 
     // 6. 采集器占位：全部返回未决错误，文案写明待 Q-01 裁决
@@ -264,20 +345,48 @@ fn self_test() -> ExitCode {
         }
     }
 
-    // 7a. 解析失败 → Failed，原因原样带入
+    // 7a. 解析失败 → Failed，原因原样带入且计入 parse_cost_ms；终态禁止重跑
     let mut machine = HandoffMachine::new(ScriptedParser::fails("demo 损坏"), FakeClock::default());
-    let outcome = machine.run(&metadata, 5);
+    let outcome = machine.run(&metadata, 2000);
     let parse_failed = matches!(
         outcome,
         HandoffOutcome::Failed {
             failure: HandoffFailure::ParseFailed { .. },
-            ..
+            elapsed_ms: 2000,
+        }
+    );
+    let rerun = machine.run(&metadata, 2000);
+    let terminal_guarded = matches!(
+        rerun,
+        HandoffOutcome::Failed {
+            failure: HandoffFailure::AlreadyTerminal,
+            elapsed_ms: 2000,
         }
     );
     mark(check(
         "交接 — 解析失败进 Failed",
-        parse_failed,
-        "解析错误原样带入失败原因",
+        parse_failed && terminal_guarded,
+        "解析错误原样带入失败原因，计入 2000 ms 且终态禁止重跑",
+    ));
+
+    // 7a2. round_count=0 → Failed
+    let zero_round = ReplaySummary {
+        round_count: 0,
+        ..happy
+    };
+    let mut machine =
+        HandoffMachine::new(ScriptedParser::returns(zero_round), FakeClock::default());
+    let outcome = machine.run(&metadata, 5);
+    mark(check(
+        "交接 — round_count=0 进 Failed",
+        matches!(
+            outcome,
+            HandoffOutcome::Failed {
+                failure: HandoffFailure::InvalidRoundCount { actual: 0 },
+                ..
+            }
+        ),
+        "摘要回合数必须 ≥ 1",
     ));
 
     // 7b. tick 漂移 3 / 5 → Failed（±2 含端点之外）
@@ -347,9 +456,70 @@ fn self_test() -> ExitCode {
 fn finish(failures: u32) -> ExitCode {
     if failures == 0 {
         println!("self-test 全部通过");
-        ExitCode::from(0)
+        ExitCode::from(EXIT_OK)
     } else {
         println!("self-test 有 {failures} 项失败");
-        ExitCode::from(1)
+        ExitCode::from(EXIT_SELF_TEST_FAILED)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CliCommand, parse_cli};
+    use std::ffi::OsString;
+
+    #[test]
+    fn cli_rejects_missing_and_extra_args_with_error_message() {
+        assert!(matches!(parse_cli([]), CliCommand::Error(_)));
+        assert_eq!(
+            parse_cli([OsString::from("--self-test")]),
+            CliCommand::SelfTest
+        );
+        match parse_cli([OsString::from("--self-test"), OsString::from("extra")]) {
+            CliCommand::Error(message) => {
+                assert!(message.contains("--self-test 不接受额外参数"), "{message}");
+                assert!(message.contains("extra"), "{message}");
+            }
+            CliCommand::SelfTest => panic!("多余尾参必须报错"),
+        }
+        match parse_cli([OsString::from("--unknown")]) {
+            CliCommand::Error(message) => assert!(message.contains("未知参数"), "{message}"),
+            CliCommand::SelfTest => panic!("未知参数必须报错"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cli_accepts_non_utf8_arguments_without_panic() {
+        use std::os::windows::ffi::OsStringExt;
+        // 未配对代理项：合法 OsString，但不是合法 UTF-8/UTF-16 文本
+        let invalid = OsString::from_wide(&[0xD800]);
+        match parse_cli([invalid.clone()]) {
+            CliCommand::Error(message) => assert!(message.contains("未知参数"), "{message}"),
+            CliCommand::SelfTest => panic!("非 UTF-8 参数必须报错"),
+        }
+        match parse_cli([OsString::from("--self-test"), invalid]) {
+            CliCommand::Error(message) => {
+                assert!(message.contains("--self-test 不接受额外参数"), "{message}");
+            }
+            CliCommand::SelfTest => panic!("非 UTF-8 尾参必须报错"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cli_accepts_non_utf8_arguments_without_panic() {
+        use std::os::unix::ffi::OsStringExt;
+        let invalid = OsString::from_vec(vec![0xff, 0xfe]);
+        match parse_cli([invalid.clone()]) {
+            CliCommand::Error(message) => assert!(message.contains("未知参数"), "{message}"),
+            CliCommand::SelfTest => panic!("非 UTF-8 参数必须报错"),
+        }
+        match parse_cli([OsString::from("--self-test"), invalid]) {
+            CliCommand::Error(message) => {
+                assert!(message.contains("--self-test 不接受额外参数"), "{message}");
+            }
+            CliCommand::SelfTest => panic!("非 UTF-8 尾参必须报错"),
+        }
     }
 }
