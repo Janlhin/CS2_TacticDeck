@@ -53,7 +53,7 @@
 
 ## 5. 与本项目 AGPL-3.0-or-later 的兼容性
 
-- **宽松许可依赖可并入 AGPL**：MIT / ISC / BSD / Apache-2.0 / MPL-2.0 / BlueOak 等均可作为组件进入 AGPL 作品，只需保留各自的版权与许可声明。已对 511 个已安装依赖做过许可分布核对，无 GPL 系列。
+- **宽松许可依赖可并入 AGPL**：MIT / ISC / BSD / Apache-2.0 / MPL-2.0 / BlueOak 等均可作为组件进入 AGPL 作品，只需保留各自的版权与许可声明。许可分布不靠人工点名也不写死依赖总数：Rust 侧由 `cargo deny --config config/deny.toml check licenses` 对依赖图逐包判定，allow 列表只收录实际出现过的宽松许可；npm 侧尚未接入自动扫描（见第 4 节）。
 - **`config/deny.toml` allow 清单逐项口径**：以下 13 个 SPDX 标识均为可并入 AGPL 作品的宽松、公有领域式或文件级弱 copyleft 许可，逐一定性如下：
   - `MIT` / `ISC` / `BSD-3-Clause`：经典宽松版权许可，保留版权与许可声明即可随组件并入。
   - `Apache-2.0` / `Apache-2.0 WITH LLVM-exception`：宽松许可并含专利授权；后者是 LLVM 例外变体，放宽了链接场景限制。

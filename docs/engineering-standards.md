@@ -85,7 +85,7 @@
 
 根目录按白名单，子目录按判据。
 
-根目录允许：五个文档；包管理与锁文件（`package.json` / `bun.lock` / `.bun-version`）；构建与静态检查配置（仅工具默认会读的位置，其余移入 `config/`）；版本与忽略规则（`.gitignore`、`.gitattributes`、`.editorconfig`、`.npmrc`）；协作与平台配置（`.github/`、`.husky/`）；法务与变更记录（`LICENSE`、`CHANGELOG.md`）。此外 `docs/`、`scripts/`、`crates/`、`apps/` 作为承载实现与规范的子目录。
+根目录允许：五个文档；包管理与锁文件（`package.json` / `bun.lock` / `.bun-version`）；构建与静态检查配置（仅工具默认会读的位置，其余移入 `config/`）；版本与忽略规则（`.gitignore`、`.gitattributes`、`.editorconfig`、`.npmrc`）；协作与平台配置（`.github/`、`.husky/`）；法务与变更记录（`LICENSE`、`CHANGELOG.md`）。此外 `docs/`、`scripts/`、`crates/` 作为承载实现与规范的子目录；`apps/` 只在白名单里预留，当前没有这个目录，启用时按新增根目录条目走批准流程。
 
 **白名单之外新增根目录条目必须先询问并获批准，不得先放后报**；批准后补两件事：写入 `README.md` 的目录结构字段、在 `DECISIONS.md` 写明理由。
 

@@ -193,3 +193,13 @@
 - **被否决的替代方案与理由**：① *回到 Node 26 + pnpm*——最"无主"、EOL 风险最低，但需另装 vitest / prettier / eslint 三套件，工具面积比 Bun 大；② *继续用 Deno 到 2027-10*——短期最省事，但届时代码量更大、迁移成本更高，且 LTS 只到 2027-01；③ *Nix / 独立便携运行时*——对 Windows 本地开发与 CI 都增加一层不必要的引导。
 - **影响范围**：`package.json`（`scripts` + `packageManager`）、`bun.lock`、`.bun-version`、删除 `deno.json` / `deno.lock` / `.deno-version`、`tests/*.test.ts`（`Deno.test` → `bun:test`，对象式用例改函数式）、`scripts/verify.ps1`（工具调用与 `toolchain/bun` 步骤）、`scripts/build.ps1`、`scripts/hooks/commit-msg.ps1`、`src-tauri/tauri.conf.json`（`beforeDevCommand` / `beforeBuildCommand`）、`src/App.tsx` 底栏文案、`.github/workflows/verify.yml`、`README.md`、`AGENTS.md`、`docs/engineering-standards.md`、`TASKS.md`（W-08）。
 - **复审条件**：① Bun 1.4.x 之外的大版本升级需单独提案；② 若 Bun 在 Windows 上出现 Tauri 打包失败或测试退出码失真，回退为"Node + pnpm 跑测试/构建、Bun 仅作可选加速"，并重开本节；③ 若 Anthropic 改变 Bun 的开源策略或出现停止维护迹象，按同一标准重新评估（Node 作为兜底）。
+
+## D-017 派生事实对账作为唯一验收入口的一步
+
+- **日期**：2026-12-12
+- **决策**：新增 `scripts/facts.ps1`（`bun run facts`），并把 `facts/reconcile` 接入 `bun run verify`。对账范围：版本串跨产物、README 技术栈表与锁文件、文档内点名的仓库路径、README 命令行开关与 crate 源码、`docs/README.md` 与 `docs/` 的双向闭合、存量基线条数上限。规则与档位写进 `docs/derived-facts.md`，已知不修的差异进 `docs/fact-baseline.md`，基线头部写死条数上限。
+- **背景**：本仓的版本号、依赖清单、文档索引、路线图状态都是"从别处抄来的值"，之前全靠人记。实测已经出现真实漂移：`docs/README.md` 索引里还挂着早已删除的 `deno.json`；`CONTRIBUTING.md` 整篇仍是 Deno 命令；README 写 Tauri 2.12.5、锁文件解析到 2.12.6；README 写 Rust 1.99.1，而根 `Cargo.toml` 的 `rust-version` 是 1.90；`MANIFEST.md` 说 workspace 只有 2 个成员，实际 6 个。这些都不影响编译，因此没有任何现有门禁会报错。
+- **被采纳方案**：脚本化对账 + 基线棘轮。能机器比的一律机器比（六组检查，退出码即判据）；不能比的（示例输出、状态是否成立、上游文件树）在文档里写明"扫不到"并交给触发时机人工过。存量用"上限只降不升"约束：偿还一条就删一行、上限减一，超上限直接失败。
+- **被否决的替代方案与理由**：① *只写一份规范文档，不接门禁*——同一次提交里就已经能看到它不生效，规则会退化成注释；② *把所有派生值改成脚本生成（README 由模板渲染）*——可读性与 diff 可读性都会变差，且渲染器本身又会引入一层需要校验的东西；③ *引入通用文档校验器覆盖全部九类事实*——现成工具只覆盖外链与锚点，跨产物版本戳与计数没有通用实现，绕一圈仍要自己写对账；④ *存量差异一次性清零*——ESLint / Stylelint / Playwright 三条通道未接入，属独立工作量，硬塞进同一次提交会破坏原子化。
+- **影响范围**：`scripts/facts.ps1`（新增）、`scripts/verify.ps1`（新增 `facts/reconcile` 步骤、内部链接改为覆盖全部 Markdown）、`package.json`（`facts` 脚本）、`docs/derived-facts.md`、`docs/fact-baseline.md`（新增）、`docs/README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`README.md`、`SECURITY.md`、`MANIFEST.md`、`src-tauri/Cargo.toml`（版本与 `rust-version` 改为继承 workspace）、`.github/pull_request_template.md`、`TASKS.md`。
+- **复审条件**：① 基线条数连续两个迭代不下降，说明触发时机没被执行，需重新设计巡检节奏；② 出现"脚本判错、人工判对"的误报，先改脚本的判定口径并记入本条，不许直接改基线绕过；③ ESLint / Stylelint / Playwright 任一接入后，删掉对应基线条目并同步上限；④ 新增文档方言（如 AsciiDoc）时，第 5.3 节的锚点手段要重写，不得默认沿用 Markdown 规则。

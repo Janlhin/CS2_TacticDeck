@@ -18,12 +18,13 @@
 | W-06 | 许可扫描接入 CI（`cargo deny` / 依赖许可检查） | `cargo deny --config config/deny.toml check licenses` → 0（cargo-deny 0.22.1 的 `--config` 是顶层选项，须前置；allow 多列未用许可或 exceptions 多列未用包即退出码 4） | 完成 | 2026-11-16 | 2026-11-27 |
 | W-07 | 技术栈骨架：Tauri 2 壳 + React 19 前端 + Pixi 画布占位 | `bun run verify` → 0（含 rust 的 fmt / clippy / test 三段）；`vite build` → 0 | 完成 | 2026-11-16 | 2026-11-16 |
 | W-08 | 前端工具链由 Deno 2.9.8 切到 Bun 1.4.4（Deno 官方 2026-10-09 宣布一年后停止运行时开发） | `bun run verify` → 0；`bun run test:web` → 0；`bun run build:web` → 0 | 完成 | 2026-11-18 | 2026-11-18 |
+| W-09 | 派生事实对账接入唯一验收入口：版本串、技术栈与锁文件、文档内路径、README 命令行开关、文档索引双向闭合、存量基线上限 | `bun run facts` → 0；`bun run verify` → 0（含 `facts/reconcile` 步骤）；故意把 README 技术栈版本改错后 `bun run facts` → 1（实测：Tauri 2.12.5 / Rust 1.99.1 两处报不一致，退出码 1） | 完成 | 2026-12-12 | 2026-12-12 |
 
 ## 参考源码取证
 
 | 编号 | 目标 | 完成判据（命令 → 退出码） | 状态 | 创建时间 | 完成时间 |
 |---|---|---|---|---|---|
-| R-01 | 六个参考仓库浅克隆到仓库外（`D:\Projects\_refs`），并在 `MANIFEST.md` 登记 HEAD 与许可 | 目录存在 + MANIFEST 行数与仓库数一致 → 人工核对通过 | 完成 | 2026-11-16 | 2026-11-16 |
+| R-01 | 六个参考仓库浅克隆到仓库外，并在 `MANIFEST.md` 登记 HEAD 与许可（本机目录不入库；复现按 `MANIFEST.md` 的 URL 与 HEAD 重新浅克隆即可） | 目录存在 + MANIFEST 行数与仓库数一致 → 人工核对通过 | 完成 | 2026-11-16 | 2026-11-16 |
 | R-02 | 读完 `demoparser` 的 tick 列式输出与 `awpy` 的坐标换算，落成 `replay.json` 字段草案 | 字段草案写入 `docs/replay-json-fields.md`，且 T-01 可直接按草案对照（已按真实 GOTV 实跑导出 + `--validate` 各退出码 0 取证） | 完成 | 2026-11-16 | 2026-11-27 |
 
 ## S0 解析与地图校准
@@ -123,3 +124,4 @@
 | Q-04 | 2026-11-16 | 中文文档是否需要拼写检查（cspell）通道？ | A 接入并维护中文词典；B 暂不接入，理由记入 DECISIONS | 未决 |
 | Q-05 | 2026-11-16 | 十路 POV（五对五全录）的采集方式？ | A 分机采集：多台机器各 1–2 路，靠 `TickClock` 对齐；B 单机只录 5 路（每队选人），2D 回放补全十人；C 单实例多相机流（须先验证 HLAE `mirv_streams` 在 CS2 下可用） | 2026-11-16 **裁决 D-013**：单机、多遍、逐遍锁选手（N 可配 1–10），不并行、不依赖多机 |
 | Q-06 | 2026-11-27 | 个人 POV 录像（单观察者 `.dem`）只有 1 名 controller，`replay.json` 十人契约覆盖不了：导出退出 0 但 0 帧、`--validate` 退出 1（R-02 实测） | A 契约只支持 GOTV 十人录像，POV 在 README 明确不支持，POV 兼容另立任务；B 导出对 POV 自动降级成单人契约（须扩展 schema 与前端）；C 直接给 probe 补 POV 解析（controller 反查 + 单人槽位），并入本迭代 | 未决 |
+| Q-07 | 2026-12-12 | 封面单项宽度两处不一致：`src/components/VideoBar.tsx` 的 `COVER_ITEM_WIDTH = 128`，`src/styles.scss` 的 `.video-cover { flex: 0 0 120px }`。区间计算按 128 算、实际排版按 120 排，结果只会多挂几项封面，不会漏挂 | A 常量改成 120（与现有排版一致，改动最小）；B `flex-basis` 改成 128px（与常量一致，封面略宽）；C 两处都改成从同一个 CSS 变量读，彻底消除第二份数值 | 未决 |

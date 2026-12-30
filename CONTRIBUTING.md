@@ -3,35 +3,43 @@
 ## 环境要求
 
 - PowerShell 7.4 或更高版本（`scripts/*.ps1` 首行声明 `#requires -Version 7.4`）。
-- Deno 2.9.8（版本以 `.deno-version` 为准）。
-- Rust 1.99（仅构建 Tauri 壳时需要；纯前端改动可先不装）。
-- 不需要 Node.js：前端工具链（Vite / TypeScript / Tauri CLI / 文档检查）都由 Deno 驱动。
+- Bun 1.4.4（版本以 `.bun-version` 为准；`verify` 的 `toolchain/bun` 步骤会比对）。
+- Rust 1.90 或更高（`rust-version` 由根 `Cargo.toml` 统一声明；仅构建 Tauri 壳时需要，纯前端改动可先不装）。
+- 不需要 Node.js：前端工具链（Vite / TypeScript / Tauri CLI / 文档检查）都由 Bun 驱动。
 
 ## 初次上手
 
 ```powershell
-deno install --frozen
-deno task hooks
+bun install --frozen-lockfile
+bun run hooks
 ```
 
 ## 提交前必跑
 
 ```powershell
-deno task verify
+bun run verify
 ```
 
-`deno task verify` 是唯一验收入口，串联文档结构、字段、链接、根目录白名单、
-脚本基线，以及 `src-tauri/Cargo.toml` 存在时的 `cargo fmt` / `clippy` / `test`。
+`bun run verify` 是唯一验收入口，串联文档结构、字段、链接、根目录白名单、
+脚本基线、派生事实对账，以及 `src-tauri/Cargo.toml` 存在时的 `cargo fmt` / `clippy` / `test`。
 任一步失败都不得提交，禁止用 `--no-verify` 或注释检查的方式绕过。
 
 ## 常用任务
 
-- `deno task dev`：在浏览器里起前端开发服务器。
-- `deno task app:dev`：起 Tauri 桌面窗口。
-- `deno task app:build`：打包可执行文件。
-- `deno task typecheck`：`tsc --noEmit` 类型检查。
+- `bun run facts`：只跑派生事实对账（版本串、技术栈、文档路径、命令行开关、文档索引、基线条数）。
+- `bun run docs:check`：文档专项，不跑 Rust。
+- `bun run dev`：在浏览器里起前端开发服务器。
+- `bun run app:dev`：起 Tauri 桌面窗口。
+- `bun run app:build`：打包可执行文件。
+- `bun run typecheck`：`tsc --noEmit` 类型检查。
 - `pwsh -NoLogo -NoProfile -File ./scripts/check-syntax.ps1`：纯语法解析全部 `.ps1`，
   不依赖 PSScriptAnalyzer 模块。
+
+## 文档与事实
+
+文档里出现的版本号、计数、路径、命令行开关，一律按 [派生事实对账](docs/derived-facts.md) 处理：
+能从权威源对账的交给 `bun run facts`，一时改不掉的登记进 [存量差异基线](docs/fact-baseline.md)。
+文档索引（`docs/README.md`）与 `docs/` 目录双向闭合，新增文档不登记会被 `verify` 拦下。
 
 ## 脚本基线
 

@@ -24,7 +24,7 @@
 | G3 批量录制 | 一个回合 → N 路对齐视频；每路首帧同 tick（±2）；耗时 ≤ 6× 回合时长 | `cargo run -p tacticdeck-record -- --round <n>` | 0 |
 | G4 标注与手册 | 标注可存、可载、可导出 PDF | `cargo test -p tacticdeck-annotate` | 0 |
 
-G1–G4 的命令属于规划中的二进制，当前尚未存在（见「已知限制」）。
+G1 与 G4 的命令已经可用（`tacticdeck-probe` 与 `tacticdeck-annotate` 都在 workspace 内）；G2 的 `--sync-test` 与 G3 的 `--round` 仍是规划中的入口，尚未实现（见「已知限制」）。
 
 ## 技术栈与版本
 
@@ -32,9 +32,9 @@ G1–G4 的命令属于规划中的二进制，当前尚未存在（见「已知
 
 | 项 | 选型 | 版本 | 版本载体 |
 |---|---|---|---|
-| 语言（后端） | Rust | 1.99.1（`edition 2024`） | 根 `Cargo.toml` 的 `[workspace.package]` + `src-tauri/Cargo.toml` |
+| 语言（后端） | Rust | 1.90（`edition 2024` 的最低版本） | 根 `Cargo.toml` 的 `[workspace.package].rust-version`，`src-tauri/Cargo.toml` 继承 |
 | 语言（前端） | TypeScript（`strict` 全开） | 7.0.2 | `package.json` + `tsconfig.json` |
-| 桌面壳 | Tauri | 2.12.5（stable；3.x 仍在 alpha） | `src-tauri/Cargo.toml` + `src-tauri/tauri.conf.json` |
+| 桌面壳 | Tauri | 2.12.6（stable；3.x 仍在 alpha） | `src-tauri/Cargo.toml` 声明 `2.12`，解析版本以 `Cargo.lock` 为准 |
 | 前端框架 | React | 19.3.1 | `package.json` |
 | 构建器 | Vite | 8.3.8 | `package.json` + `vite.config.ts` |
 | 状态层 | Zustand | 5.1.0 | `package.json` |
@@ -65,19 +65,19 @@ G1–G4 的命令属于规划中的二进制，当前尚未存在（见「已知
 | `DECISIONS.md` | 追加式决策日志：采纳方案、否决方案、理由、复审条件 |
 | `TASKS.md` | 任务队列与待裁决台账，按功能面分组 |
 | `MANIFEST.md` | 第三方二进制、源码与逆向对象的来源登记（URL + SHA256 + 用途 + 许可结论） |
-| `docs/` | 工程规范全文（`engineering-standards.md`）、第三方许可边界（`third-party-notices.md`）、`replay.json` 字段对照草案（`replay-json-fields.md`）与录像轨清单契约（`video-track-manifest.md`） |
-| `scripts/` | 全部可执行逻辑：`verify.ps1`、`build.ps1`、`cold-start.ps1`、`hooks/*.ps1`、后续的 `pre-release.ps1` |
+| `docs/` | 规范与契约的全文，逐份用途见 [文档索引](docs/README.md)（索引与目录双向闭合，新增文档不登记会被 `verify` 拦下） |
+| `scripts/` | 全部可执行逻辑：`verify.ps1`（唯一验收入口）、`facts.ps1`（派生事实对账）、`build.ps1`、`test.ps1`、`cold-start.ps1`、`check-syntax.ps1`、`regress-record.ps1`、`hooks/*.ps1`；发版脚本在打第一个 tag 时新增 |
 | `config/` | 工具配置：Markdown 校验、链接检查、提交信息规则 |
 | `.github/` | CI：每次推送与 PR 运行 `verify` |
 | `.husky/` | 提交门禁薄壳（仅转发到 `scripts/hooks/*.ps1`） |
-| `crates/` | Rust 侧共享库与二进制：`tacticdeck-probe`（demo → `replay.json`，T-01）、`tacticdeck-sync`（播放时钟，T-06）、`tacticdeck-record`（录制编排骨架，T-09 / T-10 / T-16） |
+| `crates/` | Rust 侧共享库与二进制：`tacticdeck-probe`（demo → `replay.json`，T-01）、`tacticdeck-map`（标定与雷达解码，T-02 / T-17）、`tacticdeck-sync`（播放时钟，T-06）、`tacticdeck-annotate`（标注与手册，T-08）、`tacticdeck-record`（录制编排骨架，T-09 / T-10 / T-16） |
 | `src/` | 前端源码：`App.tsx`、`components/`、`store/`、`styles.scss` |
 | `src-tauri/` | Tauri 2 壳：`src/lib.rs` 命令层、`tauri.conf.json`、`capabilities/` |
 | `Cargo.toml` / `Cargo.lock` | 根 workspace：成员 `src-tauri` 与 `crates/tacticdeck-{probe,map,sync,annotate,record}`，锁文件随根目录走 |
 
 ## 安装与运行
 
-前置：PowerShell 7.4+、Bun 1.4.4（版本见 `.bun-version`）、Rust 1.99（后续构建阶段才需要）。先克隆 `https://github.com/Janlhin/CS2_TacticDeck.git` 并进入目录。
+前置：PowerShell 7.4+、Bun 1.4.4（版本见 `.bun-version`）、Rust 1.90+（后续构建阶段才需要）。先克隆 `https://github.com/Janlhin/CS2_TacticDeck.git` 并进入目录。
 
 前端依赖由 Bun 安装与运行：`bun install` 读取 `package.json` 生成 `bun.lock` 与 `node_modules`，所有 npm 工具（Vite / TypeScript / Tauri CLI / commitlint / 文档检查）都由 `bun run <script>` 或 `bun node_modules/<包入口>` 驱动。若机器上 `bun --version` 与 `.bun-version` 不符，`verify` 的 `toolchain/bun` 步骤会直接失败并打印实际解析到的路径。
 
@@ -113,9 +113,7 @@ bun run test:web
 - `--extract-radar <map>`（可配 `--cs2 <game/csgo 路径>` 与 `--out <file.png>`）：把本机 CS2 里的雷达底图纹理（`panorama/images/overheadmaps/<map>_radar_psd.vtex_c`）解成 1024×1024 PNG，用于肉眼核对底图与坐标是否对齐。
 - `--check-radar <replay.json>`（可配 `--cs2 <game/csgo 路径>`）：把每帧每人的点位投到该地图的雷达底图上，算「落在不透明像素上」的比例；命中率低于 98% 直接报错，用来判断坐标口径是否真的对得上盘面。
 
-坐标口径：Source 2 的世界坐标是「格子 + 格内偏移」两段式存的——格子边长 **512** 单位、世界原点在 **-16384**，还原公式是 `cell * 512 - 16384 + vec`。拿到世界坐标后按地图的 `pos_x / pos_y / scale` 换成雷达像素，再压到 0..1 并把 y 轴翻到左下原点（板面口径）。
-
-坐标口径：Source 2 把世界坐标拆成 `cell` 与 `vec` 余数，还原公式 `cell * 512 - 16384 + vec`（格子边长 512，世界原点在 -16384）；导出默认按等比例包围盒压到 0..1 并翻转 y 轴（板面左下为原点），带 `--map-profile` 时改走雷达标定。
+坐标口径：Source 2 的世界坐标是「格子 + 格内偏移」两段式存的——格子边长 **512** 单位、世界原点在 **-16384**，还原公式是 `cell * 512 - 16384 + vec`。拿到世界坐标后按地图的 `pos_x / pos_y / scale` 换成雷达像素，再压到 0..1 并把 y 轴翻到左下原点（板面口径）；没有标定文件时退回等比例包围盒归一化。
 
 真实 demo 实测（`test_demo.dem`，de_mirage，64 tick）：10 回合、6575 帧、48 条击杀、10 名选手、5 MB 单文件。`replay.json` 属运行数据，已进 `.gitignore`；`tests/replay-contract.test.ts` 在本地存在该文件时才跑契约回归，缺失则跳过。
 
@@ -133,9 +131,9 @@ demo 库目录（按优先级）：环境变量 `TACTICDECK_DEMO_DIR` → `文�
 
 ## 已知限制
 
-- **骨架 + 解析 + 本机库入口**：窗口、布局、左栏 11 槽（1 固定 2D + 10 人）、槽位状态层、Pixi 网格可跑；`.dem → replay.json` 已能产出真实数据，右栏「demo 库」会扫描本机回放并一键载入（T-13）。播放 / 同步 / 录制仍未接入，下表 G2–G4 的命令是待实现的契约。
+- **骨架 + 解析 + 2D 回放**：窗口、布局、左栏 11 槽（1 固定 2D + 10 人）、槽位状态层、Pixi 网格可跑；`.dem → replay.json` 已能产出真实数据，右栏「demo 库」会扫描本机回放并一键载入（T-13）。播放时钟（T-06）与视频条（T-07）已有代码但由假清单驱动，真实媒体、按 tick 对齐与录制批量产出仍未接入——下表 G2–G3 的命令是待实现的契约。
 - **底图是本机现取的真图**：2D 板面启动时向 Rust 侧要一张 `data:image/png` 底图，Rust 直接读本机 CS2 的 `panorama/images/overheadmaps/<map>_radar_psd.vtex_c`（VTEX：RGBA8888 + LZ4，1024×1024），解出来铺在板面下面。底图属 Valve 资产，只在运行时从玩家自己的安装里解码，不随仓库或安装包分发；没装 CS2 或取不到时退回网格（T-17）。
-- **只有 Mirage 有真记录验证**：坐标校准用 de_mirage 的真实 demo 跑通（65750 个采样点 99.6% 落在雷达图可走区域），其余地图的 `pos/scale` 能抽出来但还没有 demo 复核。
+- **坐标标定已过 10 张地图的实测**：`--extract-maps` 抽出 17 张图的标定，10 张图各用一份真实 Valve demo 跑过 `--validate` 与 `--check-radar`（命中率 97.1%–100.0%，见 `TASKS.md` 的 T-03b 实测记录）；其余图有标定值但没有 demo 复核。
 
 - **平台**：只支持 Windows x64（抓屏依赖 DXGI）。
 - **安装包未签名**：NSIS 安装包未做代码签名，在别的机器上首次运行可能触发 SmartScreen 或「未知发布者」提示，目前需手动选择「仍要运行」。
@@ -158,10 +156,10 @@ demo 库目录（按优先级）：环境变量 `TACTICDECK_DEMO_DIR` → `文�
 | 阶段 | 内容 | 交付物 | 状态 |
 |---|---|---|---|
 | **S-0** | 技术栈骨架 | Tauri 2 壳 + React 19 前端 + Pixi 画布占位 | 完成（2026-11-16） |
-| **S0** | 解析 + 地图校准 | `dem → replay.json` CLI | 进行中（T-01 完成，T-02 / T-03 未开始） |
-| **S1** | 2D 画布 | 可拖拽 2D 回放页 | 进行中（T-04 / T-05 / T-13 / T-14 / T-15 完成） |
+| **S0** | 解析 + 地图校准 | `dem → replay.json` CLI | 完成（T-01 / T-02 / T-03 / T-03b：10 张地图实测通过） |
+| **S1** | 2D 画布 | 可拖拽 2D 回放页 | 完成（T-04 / T-05 / T-13 / T-14 / T-15 / T-17） |
 | **S2** | 视频条 + 同步 | 视频 / 2D 同屏 | 进行中（T-07 视频条完成，假清单驱动；真实媒体依赖 Q-01 / Q-06，按 tick 对齐待接入） |
-| **S3** | 标注 + 手册 | 标注层、本地手册 | 未开始 |
+| **S3** | 标注 + 手册 | 标注层、本地手册 | 进行中（T-08 的 crate 与命令层完成；标注 UI 未接入画布） |
 | **S4** | 批量录制 | `record-round` 子命令 | 进行中（T-09 / T-10 / T-16 编排层就绪，实测待采集器落地：Q-01 未决） |
 | **S5** | 打包分发 | Windows 安装包 | 完成（T-12：NSIS 安装包 + 冷启动计时脚本） |
 | **M2** | 可选增强 | 3D 视图、分享、道具反查 | 未开始 |
@@ -227,3 +225,5 @@ demo 库目录（按优先级）：环境变量 `TACTICDECK_DEMO_DIR` → `文�
 - [安全策略](SECURITY.md)：威胁范围、私密报告渠道与已知缺口
 - [变更记录](CHANGELOG.md)：各版本显著变更
 - [文档索引](docs/README.md)：仓库文档与源码入口地图
+- [派生事实对账](docs/derived-facts.md)：版本戳、计数、路径、命令各听谁的，改完怎么反查派生处
+- [存量差异基线](docs/fact-baseline.md)：已知但本轮不修的差异与条数上限

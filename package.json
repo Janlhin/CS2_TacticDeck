@@ -9,6 +9,7 @@
   "scripts": {
     "verify": "pwsh -NoLogo -NoProfile -File scripts/verify.ps1",
     "verify:fast": "pwsh -NoLogo -NoProfile -File scripts/verify.ps1 -NoExternal",
+    "facts": "pwsh -NoLogo -NoProfile -File scripts/facts.ps1",
     "docs:check": "pwsh -NoLogo -NoProfile -File scripts/verify.ps1 -NoCargo",
     "dev": "vite",
     "typecheck": "tsc --noEmit",
