@@ -799,6 +799,7 @@ mod tests {
             scale: 5.0,
             rotate: 0.0,
             image_size: 1024,
+            overview: None,
         };
         let profiles = |profile| MapProfiles {
             source: "test".to_string(),
