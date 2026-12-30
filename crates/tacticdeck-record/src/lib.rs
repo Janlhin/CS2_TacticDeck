@@ -32,7 +32,9 @@ pub use interval::{
     RecordingInterval, pass_specs,
 };
 pub use metadata::{MetadataError, RecordMetadata, SCHEMA_VERSION, TrackMeta};
-pub use naming::{metadata_file_name, video_file_name};
+pub use naming::{
+    metadata_file_name, parse_metadata_round, parse_video_file_name, video_file_name,
+};
 pub use tasks::{
     AlignmentError, FIRST_FRAME_TOLERANCE, PassTask, PlanBuildError, RoundPlan,
     check_first_frame_alignment, plan_round,
