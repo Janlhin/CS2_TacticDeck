@@ -2,6 +2,8 @@ use std::time::Duration;
 
 /// 默认 tick 率（CS2 官方服务器）
 pub const DEFAULT_TICK_RATE: f64 = 64.0;
+/// 允许的最大 tick 率：覆盖 CS2 常见 24/64/128 并留有充分余量，挡住 inf/NaN 污染
+pub const MAX_TICK_RATE: f64 = 1000.0;
 /// G2 的容差：连续 3 分钟，播放头与墙钟偏差 < 100 ms
 #[cfg_attr(not(test), allow(dead_code))]
 pub const DRIFT_BUDGET: Duration = Duration::from_millis(100);
@@ -25,6 +27,12 @@ pub struct TickClock {
     anchor_tick: f64,
     anchor_time: Duration,
     playing: bool,
+    #[cfg(test)]
+    snap_count: usize,
+    #[cfg(test)]
+    smooth_count: usize,
+    #[cfg(test)]
+    fallback_count: usize,
 }
 
 impl TickClock {
@@ -38,10 +46,16 @@ impl TickClock {
             anchor_tick: 0.0,
             anchor_time: Duration::ZERO,
             playing: false,
+            #[cfg(test)]
+            snap_count: 0,
+            #[cfg(test)]
+            smooth_count: 0,
+            #[cfg(test)]
+            fallback_count: 0,
         }
     }
 
-    /// 当前 tick 率（构造时会过滤掉 0 / NaN / 负数）
+    /// 当前 tick 率（构造时会过滤掉 0 / NaN / 负数 / 超上界值）
     #[must_use]
     pub fn tick_rate(&self) -> f64 {
         self.tick_rate
@@ -63,12 +77,19 @@ impl TickClock {
     #[must_use]
     pub fn current_tick(&self) -> u32 {
         let rounded = self.tick.round();
-        if rounded < 0.0 { 0 } else { rounded as u32 }
+        if !rounded.is_finite() || rounded <= 0.0 {
+            0
+        } else {
+            rounded.min(f64::from(u32::MAX)) as u32
+        }
     }
 
     /// 播放头的小数位置（0..1），视频 seek 时用
     #[must_use]
     pub fn fractional_tick(&self) -> f64 {
+        if !self.tick.is_finite() {
+            return 0.0;
+        }
         self.tick - self.tick.floor()
     }
 
@@ -97,12 +118,11 @@ impl TickClock {
         self.reanchor(now);
     }
 
-    /// 暂停：把 tick 钉在当前位置
+    /// 暂停：钉住当前平滑后的 tick，并以该位置重新锚定到 `now`
     pub fn pause(&mut self, now: Duration) {
         if !self.playing {
             return;
         }
-        self.tick = self.target_tick(now);
         self.playing = false;
         self.reanchor(now);
     }
@@ -113,9 +133,8 @@ impl TickClock {
         self.reanchor(now);
     }
 
-    /// 改倍速：先把当前位置对齐墙钟，再以新倍速重新起算
+    /// 改倍速：钉住当前平滑后的 tick，以新倍速从 `now` 重新起算，不跳到墙钟目标值
     pub fn set_playback_rate(&mut self, rate: f64, now: Duration) {
-        self.tick = self.target_tick(now);
         self.playback_rate = sanitize_playback_rate(rate);
         self.reanchor(now);
     }
@@ -125,16 +144,43 @@ impl TickClock {
     /// 返回推进后的 tick（浮点），方便上层直接插值。
     pub fn advance(&mut self, delta: Duration, now: Duration) -> f64 {
         if self.playing {
-            self.tick += delta.as_secs_f64() * self.playback_rate * self.tick_rate;
-            let drift = self.target_tick(now) - self.tick;
-            // 偏差超过 3 tick（64 tick/s 下约 47 ms）就一次性对齐（多半是掉帧 / 断点调试），
-            // 小偏差每帧只吃 5%，播放观感更顺，但 3 分钟内足以收敛。
-            // 阈值不能只取 1 tick：正常帧间隔抖动就有 ±20 ms，1 tick 会被频繁误触发。
-            self.tick += if drift.abs() > SNAP_THRESHOLD_TICKS {
-                drift
+            let step = delta.as_secs_f64() * self.playback_rate * self.tick_rate;
+            let next = self.tick + step;
+            let target = self.target_tick(now);
+            let drift = target - next;
+            let candidate = if !drift.is_finite() {
+                target
+            } else if drift.abs() > SNAP_THRESHOLD_TICKS {
+                // 偏差超过 3 tick（64 tick/s 下约 47 ms）就一次性对齐（多半是掉帧 / 断点调试），
+                // 小偏差每帧只吃 5%，播放观感更顺，但 3 分钟内足以收敛。
+                // 阈值不能只取 1 tick：正常帧间隔抖动就有 ±20 ms，1 tick 会被频繁误触发。
+                #[cfg(test)]
+                {
+                    self.snap_count += 1;
+                }
+                next + drift
             } else {
-                drift * 0.05
+                #[cfg(test)]
+                {
+                    self.smooth_count += 1;
+                }
+                next + drift * 0.05
             };
+            let safe = if candidate.is_finite() {
+                candidate.max(0.0)
+            } else {
+                // 兜底回退到锚点 tick，避免 NaN / inf 永久污染播放头
+                #[cfg(test)]
+                {
+                    self.fallback_count += 1;
+                }
+                if self.anchor_tick.is_finite() {
+                    self.anchor_tick.max(0.0)
+                } else {
+                    0.0
+                }
+            };
+            self.tick = safe;
         }
         self.tick
     }
@@ -154,10 +200,20 @@ impl TickClock {
         self.anchor_tick = self.tick;
         self.anchor_time = now;
     }
+
+    #[cfg(test)]
+    fn correction_counts(&self) -> (usize, usize, usize) {
+        (self.snap_count, self.smooth_count, self.fallback_count)
+    }
+
+    #[cfg(test)]
+    fn tick_value(&self) -> f64 {
+        self.tick
+    }
 }
 
 fn sanitize_rate(rate: f64) -> f64 {
-    if rate.is_finite() && rate > 0.0 {
+    if rate.is_finite() && rate > 0.0 && rate <= MAX_TICK_RATE {
         rate
     } else {
         DEFAULT_TICK_RATE
@@ -174,10 +230,10 @@ fn sanitize_playback_rate(rate: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{DRIFT_BUDGET, TickClock};
+    use super::{DEFAULT_TICK_RATE, DRIFT_BUDGET, MAX_TICK_RATE, TickClock};
     use std::time::Duration;
 
-    /// 3 分钟、60 fps、每次 delta 记错 ±20 ms 的抖动序列
+    /// 3 分钟、60 fps、真实帧间隔带 ±20 ms 抖动的序列（并周期性插入一次 250 ms 掉帧）
     fn simulate(minutes: u64) -> Vec<Duration> {
         let fps = 60u64;
         let frames = minutes * 60 * fps;
@@ -186,8 +242,13 @@ mod tests {
             .map(|i| {
                 // 用一个确定性伪随机，测试可复现
                 let noise = ((i as f64 * 12.9898).sin() * 43758.5453).fract();
-                let jitter = (noise - 0.5) * 40.0; // ±20 ms
-                Duration::from_micros((base + jitter).max(1.0) as u64)
+                let jitter = (noise - 0.5) * 40_000.0; // ±20 ms = ±20_000 µs
+                if i > 0 && i % (fps * 60) == 0 {
+                    // 每分钟一次 250 ms 卡顿，确保 snap 校正分支被真实覆盖
+                    Duration::from_micros((base + 250_000.0) as u64)
+                } else {
+                    Duration::from_micros((base + jitter).max(1.0) as u64)
+                }
             })
             .collect()
     }
@@ -247,18 +308,31 @@ mod tests {
     fn three_minutes_jittery_playback_stays_within_budget() {
         let mut clock = TickClock::new(64.0);
         clock.play(Duration::ZERO);
+        // 推进步长固定为标称帧耗时；墙钟 now 独立累加带 ±20 ms 抖动的真实间隔
+        let nominal_delta = Duration::from_micros((1_000_000.0 / 60.0) as u64);
         let mut now = Duration::ZERO;
-        for delta in simulate(3) {
-            now += delta;
-            clock.advance(delta, now);
+        let mut max_drift_ticks = 0.0_f64;
+        for real_step in simulate(3) {
+            now += real_step;
+            clock.advance(nominal_delta, now);
+            max_drift_ticks = max_drift_ticks.max(clock.drift_ticks(now).abs());
         }
-        let drift = clock.drift_ticks(now);
-        let drift_seconds = drift.abs() * Duration::from_secs(1).as_secs_f64() / 64.0;
+        let (snaps, smooths, fallbacks) = clock.correction_counts();
+        assert!(snaps > 0, "3 分钟模拟必须至少触发一次 snap 分支");
+        assert!(smooths > 0, "3 分钟模拟必须至少触发一次 5% 平滑分支");
+        assert_eq!(fallbacks, 0, "正常时钟不该触发非有限值兜底");
+        let drift_seconds = clock.drift_ticks(now).abs() / 64.0;
         let budget_seconds = DRIFT_BUDGET.as_secs_f64();
         assert!(
             drift_seconds < budget_seconds,
-            "3 分钟后偏差 {drift_seconds:.4}s（{drift:.2} tick），超出 {}s",
+            "3 分钟后偏差 {drift_seconds:.4}s（{:.2} tick），超出 {}s",
+            clock.drift_ticks(now),
             budget_seconds
+        );
+        let max_drift_seconds = max_drift_ticks / 64.0;
+        assert!(
+            max_drift_seconds < 0.3,
+            "3 分钟内最大瞬时偏差 {max_drift_seconds:.4}s 超出 300 ms 上界"
         );
     }
 
@@ -309,5 +383,79 @@ mod tests {
             "2.5 tick 的小偏差不该被一次性对齐：tick {} / target {target}",
             clock.current_tick()
         );
+    }
+
+    // --- #51：tick_rate 上界与非有限值防护 ---
+
+    #[test]
+    fn sanitizes_extreme_tick_rates() {
+        for bad in [
+            0.0,
+            -64.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1e308,
+            MAX_TICK_RATE + 1.0,
+        ] {
+            assert_eq!(TickClock::new(bad).tick_rate(), DEFAULT_TICK_RATE, "{bad}");
+        }
+        assert_eq!(TickClock::new(128.0).tick_rate(), 128.0);
+        assert_eq!(TickClock::new(MAX_TICK_RATE).tick_rate(), MAX_TICK_RATE);
+    }
+
+    #[test]
+    fn huge_rate_never_poisons_clock_with_nan_or_inf() {
+        let mut clock = TickClock::new(1e308);
+        assert_eq!(clock.tick_rate(), DEFAULT_TICK_RATE);
+        clock.play(Duration::ZERO);
+        let mut now = Duration::ZERO;
+        for _ in 0..120 {
+            now += Duration::from_millis(16);
+            let tick = clock.advance(Duration::from_millis(16), now);
+            assert!(tick.is_finite(), "tick 不能变成 NaN/inf");
+            assert!(clock.fractional_tick().is_finite());
+            assert!(clock.drift_ticks(now).is_finite());
+            assert!(clock.rate_to_close(tick - 10.0).is_finite());
+        }
+        assert!(
+            (clock.drift_ticks(now).abs() / 64.0) < DRIFT_BUDGET.as_secs_f64(),
+            "异常 tick_rate 仍应恢复正常漂移预算"
+        );
+    }
+
+    // --- #69：pause / set_playback_rate 不跳到 target_tick ---
+
+    #[test]
+    fn pause_and_rate_change_pin_smooth_tick_not_wall_clock_target() {
+        let mut clock = TickClock::new(64.0);
+        clock.play(Duration::ZERO);
+        let now = Duration::from_millis(40);
+        // 人为落后 2.56 tick：target_tick 与平滑后的 self.tick 之间有残余偏差
+        clock.advance(Duration::ZERO, now);
+        let smooth = clock.tick_value();
+        let target = clock.target_tick(now);
+        assert!(target - smooth > 2.0, "应构造出 >2 tick 的残余偏差");
+
+        clock.pause(now);
+        assert!(
+            (clock.tick_value() - smooth).abs() < 1e-9,
+            "pause 不应把播放头跳到墙钟目标值 {} vs {}",
+            clock.tick_value(),
+            target
+        );
+        assert!(
+            clock.drift_ticks(now).abs() < 1e-9,
+            "pause 应以当前 tick 重新锚定到 now"
+        );
+
+        clock.play(now);
+        clock.set_playback_rate(2.0, now);
+        assert!(
+            (clock.tick_value() - smooth).abs() < 1e-9,
+            "set_playback_rate 不应跳变"
+        );
+        assert_eq!(clock.playback_rate(), 2.0);
+        assert!(clock.drift_ticks(now).abs() < 1e-9);
     }
 }
