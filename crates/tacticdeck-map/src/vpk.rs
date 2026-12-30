@@ -3,17 +3,18 @@
 //! VPK 结构（v1 / v2 都适用）：
 //! - 文件头：签名 0x55AA1234、版本号、目录树长度；v2 再多 4 个 u32 段长度
 //! - 目录树：扩展名 / 目录 / 文件名逐层以空串分隔，每个条目 18 字节
-//! - 条目数据：archive index 为 0x7FFF 时在本体文件里，否则在 `pak01_NNN.vpk`
+//! - 条目数据：archive index 为 0x7FFF 时在本体文件里（offset 相对 header_len + tree_size），
+//!   否则在 `pak01_NNN.vpk`（offset 相对分片文件起点）
 
 use anyhow::{Context as _, Result, bail};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const SIGNATURE: u32 = 0x55aa_1234;
 const DIR_ARCHIVE: u16 = 0x7fff;
-/// 单个 VPK 条目的解压上限：挡住目录树里伪造的 `length` 造成巨量分配
-const MAX_ENTRY_BYTES: usize = 512 * 1024 * 1024;
+/// 单个 VPK 条目的上限：本 crate 只取 overview 文本与雷达 VTEX，挡住目录树里伪造的 `length` 造成巨量分配
+const MAX_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub struct VpkEntry {
@@ -40,6 +41,8 @@ pub struct Vpk {
     dir_path: PathBuf,
     dir_bytes: Vec<u8>,
     entries: Vec<VpkEntry>,
+    /// 目录树末尾 = header_len + tree_size，即 `DIR_ARCHIVE` 条目的 offset 基准
+    data_base: usize,
 }
 
 fn read_string(bytes: &[u8], cursor: &mut usize, what: &str) -> Result<String> {
@@ -67,9 +70,20 @@ impl Vpk {
         anyhow::ensure!(signature == SIGNATURE, "VPK 签名不符：{signature:#x}");
         let version = u32::from_le_bytes(dir_bytes[4..8].try_into()?);
         anyhow::ensure!((1..=2).contains(&version), "不支持的 VPK 版本：{version}");
+        let tree_size = u32::from_le_bytes(dir_bytes[8..12].try_into()?) as usize;
 
         // 目录树起点：v1 在 12 字节后，v2 在 28 字节后
-        let mut cursor = if version == 1 { 12 } else { 28 };
+        let header_len: usize = if version == 1 { 12 } else { 28 };
+        let data_base = header_len
+            .checked_add(tree_size)
+            .context("VPK 目录长度溢出")?;
+        anyhow::ensure!(
+            data_base <= dir_bytes.len(),
+            "VPK 目录树长度 {tree_size} 超出文件长度 {}",
+            dir_bytes.len()
+        );
+
+        let mut cursor = header_len;
         let mut entries = Vec::new();
 
         loop {
@@ -123,6 +137,7 @@ impl Vpk {
             dir_path: dir_path.to_path_buf(),
             dir_bytes,
             entries,
+            data_base,
         })
     }
 
@@ -149,24 +164,39 @@ impl Vpk {
         let mut out = entry.preload.clone();
         if entry.length > 0 {
             if entry.archive_index == DIR_ARCHIVE {
-                let start = entry.offset as usize;
-                let end = start.checked_add(length).context("VPK 条目偏移溢出")?;
+                // VPK 规范：0x7FFF 的 offset 相对目录树末尾（header_len + tree_size）
+                let start = self
+                    .data_base
+                    .checked_add(entry.offset as usize)
+                    .context("VPK 内嵌条目偏移溢出")?;
+                let end = start.checked_add(length).context("VPK 内嵌条目长度溢出")?;
                 let slice = self
                     .dir_bytes
                     .get(start..end)
-                    .context("VPK 条目偏移越界（本体文件）")?;
+                    .context("VPK 内嵌条目偏移越界（本体文件）")?;
                 out.extend_from_slice(slice);
             } else {
                 let archive = self.archive_path(entry.archive_index);
                 let mut file = File::open(&archive)
                     .with_context(|| format!("打开归档 {} 失败", archive.display()))?;
-                let mut offset_file = std::io::BufReader::new(&mut file);
-                std::io::Seek::seek(
-                    &mut offset_file,
-                    std::io::SeekFrom::Start(u64::from(entry.offset)),
-                )?;
+                let file_len = file
+                    .metadata()
+                    .with_context(|| format!("读取归档 {} 元信息失败", archive.display()))?
+                    .len();
+                let offset = u64::from(entry.offset);
+                let end = offset
+                    .checked_add(length as u64)
+                    .context("VPK 归档偏移溢出")?;
+                // 先校验实际文件长度，再按已验证的 length 分配缓冲（#86）
+                anyhow::ensure!(
+                    end <= file_len,
+                    "VPK 条目 {} 在归档 {} 中越界：需要 {end} 字节（偏移 {offset} + 长度 {length}），实际仅 {file_len} 字节",
+                    entry.full_name(),
+                    archive.display()
+                );
+                file.seek(SeekFrom::Start(offset))?;
                 let mut chunk = vec![0u8; length];
-                offset_file.read_exact(&mut chunk)?;
+                file.read_exact(&mut chunk)?;
                 out.extend_from_slice(&chunk);
             }
         }
@@ -193,33 +223,41 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    /// 拼一个只有一条目的最小 VPK v1，验证目录树解析与本体读取
-    fn write_sample(path: &Path, payload: &[u8]) {
+    #[derive(Clone, Copy)]
+    struct RawEntry {
+        name: &'static str,
+        archive_index: u16,
+        offset: u32,
+        length: u32,
+    }
+
+    /// 拼一个最小 VPK v1：目录树 + 内嵌数据，返回 `header_len + tree_size`
+    fn write_v1(path: &Path, entries: &[RawEntry], payload: &[u8]) -> usize {
         let mut tree = Vec::new();
         tree.extend_from_slice(b"txt\0");
         tree.extend_from_slice(b"resource/overviews\0");
-        tree.extend_from_slice(b"de_test\0");
-        tree.extend_from_slice(&0u32.to_le_bytes());
-        tree.extend_from_slice(&0u16.to_le_bytes());
-        tree.extend_from_slice(&DIR_ARCHIVE.to_le_bytes());
-        tree.extend_from_slice(&0u32.to_le_bytes());
-        tree.extend_from_slice(&0u32.to_le_bytes());
-        tree.extend_from_slice(&0xFFFFu16.to_le_bytes());
-        tree.push(0);
-        tree.push(0);
-        tree.push(0);
+        for entry in entries {
+            tree.extend_from_slice(entry.name.as_bytes());
+            tree.push(0);
+            tree.extend_from_slice(&0u32.to_le_bytes()); // CRC
+            tree.extend_from_slice(&0u16.to_le_bytes()); // preload 长度
+            tree.extend_from_slice(&entry.archive_index.to_le_bytes());
+            tree.extend_from_slice(&entry.offset.to_le_bytes());
+            tree.extend_from_slice(&entry.length.to_le_bytes());
+            tree.extend_from_slice(&0xFFFFu16.to_le_bytes()); // terminator
+        }
+        tree.push(0); // 文件名结束
+        tree.push(0); // 目录结束
+        tree.push(0); // 扩展名结束
 
-        let data_start = (12 + tree.len()) as u32;
-        let entry_at = tree.len() - 3 - 18;
-        tree[entry_at + 8..entry_at + 12].copy_from_slice(&data_start.to_le_bytes());
-        tree[entry_at + 12..entry_at + 16].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-
+        let data_base = 12 + tree.len();
         let mut file = File::create(path).unwrap();
         file.write_all(&SIGNATURE.to_le_bytes()).unwrap();
         file.write_all(&1u32.to_le_bytes()).unwrap();
         file.write_all(&(tree.len() as u32).to_le_bytes()).unwrap();
         file.write_all(&tree).unwrap();
         file.write_all(payload).unwrap();
+        data_base
     }
 
     #[test]
@@ -227,16 +265,127 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tacticdeck-vpk-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let vpk_path = dir.join("pak01_dir.vpk");
-        let payload = b"\"de_test\"\n{\n\t\"pos_x\"\t\"0\"\n}\n";
-        write_sample(&vpk_path, payload);
+        let first = b"\"de_test\"\n{\n\t\"pos_x\"\t\"0\"\n}\n";
+        let second = b"\"de_test_1\"\n{\n\t\"pos_y\"\t\"1\"\n}\n";
+        let mut payload = first.to_vec();
+        payload.extend_from_slice(second);
+        // 0x7FFF 条目的 offset 相对 data_base，而不是目录树起点
+        let data_base = write_v1(
+            &vpk_path,
+            &[
+                RawEntry {
+                    name: "de_test",
+                    archive_index: DIR_ARCHIVE,
+                    offset: 0,
+                    length: first.len() as u32,
+                },
+                RawEntry {
+                    name: "de_test_1",
+                    archive_index: DIR_ARCHIVE,
+                    offset: first.len() as u32,
+                    length: second.len() as u32,
+                },
+            ],
+            &payload,
+        );
 
         let vpk = Vpk::open(&vpk_path).unwrap();
+        assert_eq!(
+            vpk.data_base, data_base,
+            "data_base 应为 header_len + tree_size"
+        );
+        assert_eq!(
+            vpk.data_base,
+            std::fs::metadata(&vpk_path).unwrap().len() as usize - payload.len()
+        );
         let found = vpk.find("resource/overviews", "txt");
-        assert_eq!(found.len(), 1);
+        assert_eq!(found.len(), 2);
         assert_eq!(found[0].full_name(), "resource/overviews/de_test.txt");
-        let data = vpk.read(found[0]).unwrap();
-        assert_eq!(data, payload);
+        assert_eq!(vpk.read(found[0]).unwrap(), first);
+        assert_eq!(vpk.read(found[1]).unwrap(), second);
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn rejects_entry_above_declared_cap() {
+        let dir = std::env::temp_dir().join(format!("tacticdeck-vpk-cap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vpk_path = dir.join("pak01_dir.vpk");
+        let huge = (MAX_ENTRY_BYTES + 1) as u32;
+        write_v1(
+            &vpk_path,
+            &[RawEntry {
+                name: "de_huge",
+                archive_index: 0,
+                offset: 0,
+                length: huge,
+            }],
+            &[],
+        );
+        let vpk = Vpk::open(&vpk_path).unwrap();
+        let error = vpk
+            .read(vpk.find("resource/overviews", "txt")[0])
+            .unwrap_err();
+        assert!(error.to_string().contains("超过上限"), "{error}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn rejects_archive_entry_before_allocating() {
+        let dir = std::env::temp_dir().join(format!("tacticdeck-vpk-short-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vpk_path = dir.join("pak01_dir.vpk");
+        let declared = 16 * 1024 * 1024;
+        write_v1(
+            &vpk_path,
+            &[RawEntry {
+                name: "de_short",
+                archive_index: 0,
+                offset: 0,
+                length: declared,
+            }],
+            &[],
+        );
+        std::fs::write(dir.join("pak01_000.vpk"), b"1234").unwrap();
+
+        let vpk = Vpk::open(&vpk_path).unwrap();
+        let error = vpk
+            .read(vpk.find("resource/overviews", "txt")[0])
+            .unwrap_err();
+        let msg = error.to_string();
+        assert!(
+            msg.contains("越界") && msg.contains("实际仅 4 字节"),
+            "{msg}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reads_archive_entry_within_file_len() {
+        let dir = std::env::temp_dir().join(format!("tacticdeck-vpk-ok-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vpk_path = dir.join("pak01_dir.vpk");
+        let payload = b"overview from chunk";
+        write_v1(
+            &vpk_path,
+            &[RawEntry {
+                name: "de_chunk",
+                archive_index: 4,
+                offset: 3,
+                length: payload.len() as u32,
+            }],
+            &[],
+        );
+        let mut chunk = vec![0u8; 3];
+        chunk.extend_from_slice(payload);
+        std::fs::write(dir.join("pak01_004.vpk"), &chunk).unwrap();
+
+        let vpk = Vpk::open(&vpk_path).unwrap();
+        assert_eq!(
+            vpk.read(vpk.find("resource/overviews", "txt")[0]).unwrap(),
+            payload
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }
