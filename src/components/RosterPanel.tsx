@@ -16,7 +16,10 @@ export function RosterPanel({ replay, tick, focusSlot, onFocus }: Props) {
   return (
     <ul className="roster">
       {rows.map(({ meta, frame }) => {
-        const hp = frame?.hp ?? 0;
+        const rawHp = frame?.hp;
+        const hp = typeof rawHp === 'number' && Number.isFinite(rawHp)
+          ? Math.max(0, Math.min(100, rawHp))
+          : 0;
         const alive = frame?.alive ?? false;
         return (
           <li
@@ -29,7 +32,7 @@ export function RosterPanel({ replay, tick, focusSlot, onFocus }: Props) {
             <span className="roster-name">{meta.name}</span>
             <span className="roster-hp">
               <span className="roster-hp-bar">
-                <span className="roster-hp-fill" style={{ width: `${Math.max(0, Math.min(100, hp))}%` }} />
+                <span className="roster-hp-fill" style={{ width: `${hp}%` }} />
               </span>
               <span className="roster-hp-text">{alive ? Math.round(hp) : 'KIA'}</span>
             </span>

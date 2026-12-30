@@ -447,9 +447,22 @@ body {
 .timeline-rounds {
   display: flex;
   gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  padding-bottom: 2px;
+
+  &::-webkit-scrollbar {
+    height: 6px;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: #2d4a66;
+  }
 }
 
 .round-chip {
+  flex: 0 0 auto;
   padding: 3px 10px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -736,8 +749,6 @@ body {
 }
 
 .video-bar-covers {
-  display: flex;
-  gap: 8px;
   overflow-x: auto;
   padding-bottom: 2px;
 
@@ -751,10 +762,18 @@ body {
   }
 }
 
-.video-cover {
+/* 与总路数等宽：保证滚动范围不随虚拟化窗口收缩 */
+.video-bar-covers-track {
   position: relative;
-  flex: 0 0 120px;
-  aspect-ratio: 16 / 9;
+  height: 68px;
+  min-width: 100%;
+}
+
+.video-cover {
+  position: absolute;
+  top: 0;
+  width: 120px;
+  height: 68px;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 4px;

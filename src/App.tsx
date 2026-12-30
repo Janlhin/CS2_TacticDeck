@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EventFeed } from './components/EventFeed.tsx';
 import { HeatPanel } from './components/HeatPanel.tsx';
 import { ReplayBoard } from './components/ReplayBoard.tsx';
@@ -73,40 +73,58 @@ export default function App() {
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
   const [libraryNote, setLibraryNote] = useState<string | null>(null);
   const [loadedPath, setLoadedPath] = useState<string | null>(null);
+  /** 单调装载序号：启动异步扫描与用户主动点库不会互相覆盖 */
+  const loadSeqRef = useRef(0);
+  const railListRef = useRef<HTMLDivElement | null>(null);
+  const userLoadedRef = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
     if (!isTauriRuntime()) {
       setBridge('browser');
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
     void (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         const payload = await invoke<AppInfo>('get_app_info');
+        if (cancelled) return;
         setInfo(payload);
         setBridge('ok');
       } catch (error) {
+        if (cancelled) return;
         // 桥接握手失败也要落地：否则顶部一直「正在握手」，界面像卡死
         setBridgeError(errorText(error));
         setBridge('error');
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 启动装载：有本机回放就先吃真实数据，否则退回合成样本把链路点亮
   useEffect(() => {
+    let cancelled = false;
     if (useAppStore.getState().replay) return;
     const fallback = () => {
+      if (cancelled || userLoadedRef.current) return;
       const sample = buildSampleReplay();
       loadReplay(sample, `${sample.map}#sample`);
     };
     if (!isTauriRuntime()) {
       fallback();
-      return;
+      return () => {
+        cancelled = true;
+      };
     }
+    const seq = ++loadSeqRef.current;
     void (async () => {
       try {
         const entries = await listLibrary();
+        if (cancelled || seq !== loadSeqRef.current || userLoadedRef.current) return;
         setLibrary(entries);
         const first = firstReplay(entries);
         if (!first) {
@@ -114,13 +132,19 @@ export default function App() {
           fallback();
           return;
         }
-        loadReplay(await readReplay(first.path), first.path);
+        const replay = await readReplay(first.path);
+        if (cancelled || seq !== loadSeqRef.current || userLoadedRef.current) return;
+        loadReplay(replay, first.path);
         setLoadedPath(first.path);
       } catch (error) {
+        if (cancelled || seq !== loadSeqRef.current || userLoadedRef.current) return;
         setLibraryNote(`读库失败：${errorText(error)}`);
         fallback();
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [loadReplay]);
 
   const refreshLibrary = async () => {
@@ -138,13 +162,17 @@ export default function App() {
   };
 
   const openEntry = async (entry: LibraryEntry) => {
+    const seq = ++loadSeqRef.current;
+    userLoadedRef.current = true;
     try {
       const next = await readReplay(entry.path);
+      if (seq !== loadSeqRef.current) return;
       loadReplay(next, entry.path);
       setLoadedPath(entry.path);
       setActiveView(OVERVIEW_ID);
       setLibraryNote(null);
     } catch (error) {
+      if (seq !== loadSeqRef.current) return;
       setLibraryNote(`载入失败：${errorText(error)}`);
     }
   };
@@ -164,12 +192,27 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [playing, advance]);
 
+  // React 19 的 wheel 合成事件是 passive，preventDefault 无效；改用非被动原生监听
+  useEffect(() => {
+    const node = railListRef.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.shiftKey) return;
+      event.preventDefault();
+      rotate(event.deltaY > 0 ? 1 : -1);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [rotate]);
+
   const overview = views.find((view) => view.kind === 'overview');
   const players = views.filter((view) => view.kind === 'player');
   const current = views.find((view) => view.id === activeView) ?? overview ?? views[0];
   const focusSlot = current?.kind === 'player' ? current.id : 0;
 
   const round = replay ? roundAt(replay, tick) : null;
+  const roundRows = replay ? roundEvents(replay, tick) : [];
+  const passedRoundKills = roundRows.filter((row) => row.passed).length;
   const kills = replay ? killsUpTo(replay, tick) : [];
   const latestKill = kills[0];
   const tAlive = replay ? aliveCount(replay, tick, 't') : 0;
@@ -213,15 +256,7 @@ export default function App() {
             </button>
           )}
 
-          <div
-            className="rail-list"
-            onWheel={(event) => {
-              if (event.shiftKey) {
-                event.preventDefault();
-                rotate(event.deltaY > 0 ? 1 : -1);
-              }
-            }}
-          >
+          <div className="rail-list" ref={railListRef}>
             {players.map((view) => (
               <button
                 key={view.id}
@@ -252,18 +287,20 @@ export default function App() {
                 <span className="viewport-placeholder-title">尚未载入回放</span>
                 <span className="viewport-placeholder-sub">载入 demo 后这里显示十人 2D 回放。</span>
               </div>
-            ) : current?.kind === 'overview' ? (
-              <ReplayBoard replay={replay} tick={tick} focusSlot={0} />
             ) : (
-              <div className="viewport-split">
-                <VideoBar
-                  manifest={trackManifest}
-                  index={trackIndex}
-                  activeSlot={focusSlot}
-                  onSelect={setActiveView}
-                  error={trackError}
-                />
-                <ReplayBoard replay={replay} tick={tick} focusSlot={focusSlot} />
+              <div className={`viewport-split${current?.kind === 'overview' ? ' is-overview' : ''}`}>
+                {current?.kind !== 'overview' ? (
+                  <VideoBar
+                    key="video-bar"
+                    manifest={trackManifest}
+                    index={trackIndex}
+                    activeSlot={focusSlot}
+                    onSelect={setActiveView}
+                    error={trackError}
+                  />
+                ) : null}
+                {/* 稳定的单一 JSX 位置 + key：总览↔POV 切换不卸载 Pixi Application */}
+                <ReplayBoard key="replay-board" replay={replay} tick={tick} focusSlot={focusSlot} />
               </div>
             )}
           </div>
@@ -350,7 +387,7 @@ export default function App() {
             {replay ? <EventFeed replay={replay} tick={tick} onSeek={seekTick} /> : null}
             {replay ? (
               <p className="hint">
-                本回合共 {roundEvents(replay, tick).length} 次击杀 · 已发生 {kills.length} · 点击任一行跳到该 tick
+                本回合共 {roundRows.length} 次击杀 · 已发生 {passedRoundKills} · 点击任一行跳到该 tick
               </p>
             ) : null}
           </section>
