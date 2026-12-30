@@ -4,8 +4,15 @@
 
 本仓是本地优先的 CS2 战术复盘工作台：demo 与 POV 录制品只存本机、不上传，
 断网可用。结构为 Tauri 2 桌面壳加本地前端（React + PixiJS）。它不提供远程服务、
-不需要账号。相关风险集中在本地 demo / 视频文件解析、窗口与 webview 边界、
-本地素材读取这几处。
+不需要账号。
+
+**已接入的解析面**（即真实威胁范围，不是"尚未接入"）：
+
+- `crates/tacticdeck-probe` 直接解析不可信的本地 `.dem` 并导出 `replay.json`；
+- `crates/tacticdeck-map` 从本机 CS2 的 `pak01_dir.vpk` 读取 overview 配置、解码 `panorama/images/overheadmaps/*.vtex_c` 纹理并写出 PNG；
+- `src-tauri` 命令层把本地文件与解析结果暴露给前端 webview，前端再驱动 2D 回放与本机 demo 库扫描。
+
+恶意或损坏的 demo / VPK / VTEX 输入可能触发崩溃、内存耗尽或越界读写；这些解析目前没有进程沙箱，只处理用户本机离线素材，不接收远端文件。另外，窗口与 webview 边界、本地素材读取以及提交钩子对仓库的执行权限也在威胁范围内。
 
 ## 私密报告
 

@@ -25,23 +25,28 @@
 
 本表只登记主依赖的许可结论；**版本列写的是声明约束，不是解析版本**——权威源是 `package.json` 与各 `Cargo.toml`，解析版本以 `bun.lock` / `Cargo.lock` 为准，升级随锁文件变化，不在本表逐次追写。根 `Cargo.toml` 的 workspace 成员为 `src-tauri` 与 `crates/tacticdeck-{probe,map,sync,annotate,record}` 共 6 个，`Cargo.lock` 随根目录走。
 
-| 名称 | 声明约束（权威源） | 用途 | 许可结论 |
-|---|---|---|---|
-| `tauri` + `tauri-build`（crate） | `2.12` / `2.7`（`src-tauri/Cargo.toml`） | 桌面壳与构建脚本 | MIT OR Apache-2.0 |
-| `winreg`（crate，仅 Windows） | `0.55`（`crates/tacticdeck-probe`、`crates/tacticdeck-map`） | 读 Steam 安装路径以定位本机 CS2 | MIT OR Apache-2.0 |
-| `react` / `react-dom` | `^19.3.1`（`package.json`） | 前端框架 | MIT |
-| `zustand` | `^5.1.0` | 状态层 | MIT |
-| `pixi.js` | `^8.23.0` | 2D 画布 | MIT |
-| `vite` / `@vitejs/plugin-react` | `^8.3.8` / `^6.3.0` | 构建与开发服务器 | MIT |
-| `typescript` | `^7.0.2` | 类型检查 | Apache-2.0 |
-| `sass` | `^1.108.2` | SCSS 编译 | MIT |
-| `@tauri-apps/api` | `^2.12.4` | 前端调用 Rust 桥 | MIT OR Apache-2.0 |
-| `markdownlint-cli2` / `markdown-link-check` | `^0.24.1` / `^3.15.0` | 文档校验 | MIT / ISC |
-| `remark-cli` / `remark-validate-links` | `^12.0.1` / `^13.1.0` | 锚点与相对链接校验 | MIT |
-| `@commitlint/cli` + `@commitlint/config-conventional` | `^21.2.4` | 提交信息门禁 | MIT |
-| `cargo-deny`（crate，CI 工具） | `0.22.1`（`.github/workflows/verify.yml` 安装命令固定） | Rust 依赖许可扫描（不进入运行时） | MIT OR Apache-2.0 |
+| 名称 | 声明约束（权威源） | 解析版本（锁文件） | 用途 | 许可结论 |
+|---|---|---|---|---|
+| `tauri` + `tauri-build`（crate） | `2.12` / `2.7`（`src-tauri/Cargo.toml`） | `2.12.6` / `2.7.5`（`Cargo.lock`） | 桌面壳与构建脚本 | MIT OR Apache-2.0 |
+| `winreg`（crate，仅 Windows） | `0.55`（`crates/tacticdeck-probe`、`crates/tacticdeck-map`） | `0.55.0` 与 `0.56.0`（`Cargo.lock`，后者为传递依赖） | 读 Steam 安装路径以定位本机 CS2 | MIT OR Apache-2.0 |
+| `react` / `react-dom` | `^19.3.1`（`package.json`） | `19.3.1`（`bun.lock`） | 前端框架 | MIT |
+| `zustand` | `^5.1.0` | `5.1.0` | 状态层 | MIT |
+| `pixi.js` | `^8.23.0` | `8.23.0` | 2D 画布 | MIT |
+| `vite` / `@vitejs/plugin-react` | `^8.3.8` / `^6.3.0` | `8.3.8` / `6.3.0` | 构建与开发服务器 | MIT |
+| `typescript` | `^7.0.2` | `7.0.2` | 类型检查 | Apache-2.0 |
+| `sass` | `^1.108.2` | `1.108.2` | SCSS 编译 | MIT |
+| `@tauri-apps/api` | `^2.12.4` | `2.12.5` | 前端调用 Rust 桥 | MIT OR Apache-2.0 |
+| `markdownlint-cli2` / `markdown-link-check` | `^0.24.1` / `^3.15.0` | `0.24.1` / `3.15.0` | 文档校验 | MIT / ISC |
+| `remark-cli` / `remark-validate-links` | `^12.0.1` / `^13.1.0` | `12.0.1` / `13.1.0` | 锚点与相对链接校验 | MIT |
+| `@commitlint/cli` + `@commitlint/config-conventional` | `^21.2.4` | `21.2.4` | 提交信息门禁 | MIT |
 
-提交钩子不引依赖：`bun run hooks` 直接 `git config core.hooksPath .husky`，钩子脚本在 `scripts/hooks/`。
+### 外部 CI 工具（不由本仓锁文件锁定）
+
+| 名称 | 版本来源 | 用途 | 许可结论 |
+|---|---|---|---|
+| `cargo-deny` | `0.22.1`（`.github/workflows/verify.yml` 的 `cargo install` 固定；不进入 `Cargo.lock`） | Rust 依赖许可扫描 | MIT OR Apache-2.0 |
+
+提交钩子不引依赖：`bun run hooks` 直接 `git config core.hooksPath .husky`，钩子脚本在 `scripts/hooks/`；`bun run verify` 只对该命令做只读校验，不改 `.git/config`。
 
 ## 本地参考源码（浅克隆，位于仓库外，不入库）
 

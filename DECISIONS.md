@@ -115,7 +115,7 @@
 ## D-010 技术栈版本基线：取最新稳定版，预发布不纳入
 
 - **日期**：2026-11-16
-- **决策**：桌面壳用 Tauri `2.12.5`（stable），不采用 `3.0.0-alpha.6`；前端用 React `19.3.1`、TypeScript `7.0.2`、Vite `8.3.8`、Zustand `5.1.0`、PixiJS `8.23.0`、Sass `1.108.2`。Three.js 与 Konva 暂不进入依赖，等 M2 真正接入 3D 视图与标注层时再加。
+- **决策**：桌面壳用 Tauri `2.12.6`（stable；以根 `Cargo.lock` 的解析版本为准，不采用 `3.0.0-alpha.6`）；前端用 React `19.3.1`、TypeScript `7.0.2`、Vite `8.3.8`、Zustand `5.1.0`、PixiJS `8.23.0`、Sass `1.108.2`。Three.js 与 Konva 暂不进入依赖，等 M2 真正接入 3D 视图与标注层时再加。
 - **背景**：技术栈方向是"升级到最新"。但"最新"必须区分稳定版与预发布：Tauri 3 只有 alpha，装进基线会让整个壳层跟着漂。Three / Konva 若现在装而不用，读代码的人会把它们当既有能力，违反"登记即真实"。
 - **被采纳方案**：稳定版最新 + 实测通过（`tsc --noEmit` 与 `vite build` 均退出码 0），预发布版本只在提案中讨论。
 - **被否决的替代方案与理由**：
@@ -203,3 +203,13 @@
 - **被否决的替代方案与理由**：① *只写一份规范文档，不接门禁*——同一次提交里就已经能看到它不生效，规则会退化成注释；② *把所有派生值改成脚本生成（README 由模板渲染）*——可读性与 diff 可读性都会变差，且渲染器本身又会引入一层需要校验的东西；③ *引入通用文档校验器覆盖全部九类事实*——现成工具只覆盖外链与锚点，跨产物版本戳与计数没有通用实现，绕一圈仍要自己写对账；④ *存量差异一次性清零*——ESLint / Stylelint / Playwright 三条通道未接入，属独立工作量，硬塞进同一次提交会破坏原子化。
 - **影响范围**：`scripts/facts.ps1`（新增）、`scripts/verify.ps1`（新增 `facts/reconcile` 步骤、内部链接改为覆盖全部 Markdown）、`package.json`（`facts` 脚本）、`docs/derived-facts.md`、`docs/fact-baseline.md`（新增）、`docs/README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`README.md`、`SECURITY.md`、`MANIFEST.md`、`src-tauri/Cargo.toml`（版本与 `rust-version` 改为继承 workspace）、`.github/pull_request_template.md`、`TASKS.md`。
 - **复审条件**：① 基线条数连续两个迭代不下降，说明触发时机没被执行，需重新设计巡检节奏；② 出现"脚本判错、人工判对"的误报，先改脚本的判定口径并记入本条，不许直接改基线绕过；③ ESLint / Stylelint / Playwright 任一接入后，删掉对应基线条目并同步上限；④ 新增文档方言（如 AsciiDoc）时，第 5.3 节的锚点手段要重写，不得默认沿用 Markdown 规则。
+
+## D-018 D-006 脚本转发边界澄清与验收只读化
+
+- **日期**：2026-12-31
+- **决策**：澄清 D-006「入口唯一、package.json scripts 只做 pwsh 转发」的边界：`dev` / `typecheck` / `build:web` / `tauri` / `app:dev` / `app:build` / `test:web` 是直接启动工具链二进制的原生快捷入口，不含业务逻辑，允许保留；凡涉及仓库校验、构建编排、钩子与事实对账的入口（`verify` / `verify:fast` / `facts` / `docs:check` / `build` / `test` / `app:cold-start` / `hooks`）一律转发 `pwsh -NoLogo -NoProfile -File …`。同时 `bun run verify` 对 README 中的 `bun run hooks` 改为只读校验（核对 `package.json#scripts.hooks` 与 `.husky` 存在），验收过程不得改写用户 `.git/config`。
+- **背景**：D-006 的字面表述与 `package.json` 中 7 条直接调用 vite / tsc / tauri / bun test 的脚本冲突；`docs/commands` 实跑 README 的 `bun run hooks` 会在只读验收中把 `core.hooksPath` 写进用户 `.git/config`。
+- **被采纳方案**：区分「工具链原生快捷入口」与「仓库编排入口」，前者允许直调、后者强制 pwsh 转发；验收对有 git 配置写副作用的命令只做只读校验，逐行执行其余命令并逐条检查退出码。
+- **被否决的替代方案与理由**：① *把 7 条快捷入口全改成 pwsh 包装*——多出一层无业务逻辑的壳，违背"薄壳只在跨解释器时需要"；② *验收照跑 `bun run hooks`*——覆盖用户已有 hooks 路径，只读门禁产生写副作用；③ *整块跳过含 `verify` 的 README 命令块*——会让混入 `exit 1` 的块被静默放行（#80）。
+- **影响范围**：`docs/engineering-standards.md`、`scripts/verify.ps1`、`README.md`、`TASKS.md`、`SECURITY.md`、`MANIFEST.md`、`docs/third-party-notices.md`。
+- **复审条件**：若新增直接调用工具链的 npm script 且含仓库编排逻辑，须同步修订本节与 D-006；若验收需要在隔离沙箱实跑 hooks 安装，须以独立临时 git 副本为前提。

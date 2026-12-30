@@ -21,7 +21,9 @@ bun run verify
 ```
 
 `bun run verify` 是唯一验收入口，串联文档结构、字段、链接、根目录白名单、
-脚本基线、派生事实对账，以及 `src-tauri/Cargo.toml` 存在时的 `cargo fmt` / `clippy` / `test`。
+脚本基线、派生事实对账、README 命令块逐行验收（`bun run hooks` 只读校验）、
+前端 `typecheck` / `test:web` / `build:web`、npm 许可扫描，以及 `src-tauri/Cargo.toml`
+存在时的 `cargo fmt` / `clippy` / `test` / `cargo deny`。
 任一步失败都不得提交，禁止用 `--no-verify` 或注释检查的方式绕过。
 
 ## 常用任务

@@ -19,12 +19,11 @@ import {
 const REPLAY_PATH = new URL('../replay.json', import.meta.url);
 
 async function loadReplay(): Promise<Replay | null> {
-  try {
-    const text = await Deno.readTextFile(REPLAY_PATH);
-    return JSON.parse(text) as Replay;
-  } catch {
-    return null;
-  }
+  const file = Bun.file(REPLAY_PATH);
+  // 只把「文件不存在」当作跳过；读取失败或 JSON 解析异常必须暴露出来，不能被静默吞掉
+  if (!(await file.exists())) return null;
+  const text = await file.text();
+  return JSON.parse(text) as Replay;
 }
 
 const replay = await loadReplay();
