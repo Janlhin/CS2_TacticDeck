@@ -100,7 +100,7 @@ bun run verify
 bun run test:web
 ```
 
-`bun run verify` 是**唯一验收入口**：它串起文档结构、字段、链接、根目录白名单、脚本基线，以及根 `Cargo.toml` 存在时的 `cargo fmt` / `clippy` / `test`（按 `--workspace` 跑全部 crate）。它失败就不得提交，禁止绕过。
+`bun run verify` 是**唯一验收入口**：它串起文档结构、字段、链接、根目录白名单、脚本基线、派生事实对账、README 命令块逐行验收（其中 `bun run hooks` 只做只读校验，不改写 `.git/config`）、前端 `typecheck` / `test:web` / `build:web`、npm 许可扫描，以及根 `Cargo.toml` 存在时的 `cargo fmt` / `clippy` / `test`（按 `--workspace` 跑全部 crate）与 `cargo deny`。它失败就不得提交，禁止绕过。
 
 ### demo 导出（S0 / T-01）
 

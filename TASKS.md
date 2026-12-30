@@ -108,7 +108,7 @@
 
 | 编号 | 目标 | 完成判据（命令 → 退出码） | 状态 | 创建时间 | 完成时间 |
 |---|---|---|---|---|---|
-| T-12 | Windows 安装包 + 冷启动 < 3 s | `bun run build` → 0；`pwsh -NoLogo -NoProfile -File scripts/cold-start.ps1` → 0（每轮独立判定，全部 < 3000 ms） | 完成 | 2026-11-16 | 2026-11-27 |
+| T-12 | Windows 安装包 + 冷启动 < 3 s | `bun run app:build` → 0（产出 NSIS 安装包）；`bun run app:cold-start` → 0（转发 `scripts/cold-start.ps1`，每轮独立判定全部 < 3000 ms；非正数 `-Runs` / `-ThresholdMs` / `-TimeoutMs` 直接拒绝） | 完成 | 2026-11-16 | 2026-11-27 |
 
 ---
 

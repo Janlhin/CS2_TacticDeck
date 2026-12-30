@@ -12,10 +12,10 @@
 |---|---|---|
 | 版本控制 | Git + Conventional Commits + commitlint | 强制 |
 | 类型与静态检查 | Rust 编译期 + TypeScript `strict` | 强制 |
-| 代码规范 | `cargo clippy -D warnings` + ESLint（`--max-warnings=0`） | 强制 |
-| 样式层 | SCSS + Stylelint（Token 变量豁免） | 有 UI 时强制 |
-| 单元与集成测试 | `cargo test`（覆盖率阈值在首个 crate 落地后设定） | 强制 |
-| 端到端 | Playwright | 有 UI 时强制 |
+| 代码规范 | `cargo clippy -D warnings` + TypeScript `strict` / `bun run typecheck`（`verify` 的 `web/typecheck` 步骤） | 强制 |
+| 样式层 | SCSS + `sass` 编译（由 `bun run build:web` 校验；无独立样式 lint） | 有 UI 时强制（编译） |
+| 单元与集成测试 | `cargo test` + `bun run test:web`（覆盖率阈值待接入后设定） | 强制 |
+| 端到端 | 浏览器端到端（Playwright 尚未接入；当前仅逻辑契约回归与打包后冷启动断言） | 未接入 |
 | 运行期校验 | `serde` + 显式校验（边界处） | 强制 |
 | 提交门禁 | Husky 薄壳 → `scripts/hooks/*.ps1` | 强制 |
 | 流水线 | GitHub Actions（权威判定） | 强制 |
@@ -94,7 +94,7 @@
 ## 脚本基线
 
 - 所有脚本、CI 步骤、Git hooks 使用 **PowerShell 7.4+**；禁止新增 `.cmd` / `.bat`，禁止在项目自写代码中调用 `cmd.exe`、`powershell.exe`。
-- **入口唯一**：业务逻辑只存在于 `.ps1`；`package.json` scripts、钩子、CI 只做 `pwsh -NoLogo -NoProfile -File …` 转发。
+- **入口唯一**：业务逻辑只存在于 `.ps1`；`package.json` 中涉及校验、构建编排、钩子与事实对账的入口、钩子与 CI 只做 `pwsh -NoLogo -NoProfile -File …` 转发。`dev` / `typecheck` / `build:web` / `tauri` / `app:dev` / `app:build` / `test:web` 是直接启动工具链二进制的原生快捷入口，不含业务逻辑（边界见 `DECISIONS.md` D-018）。
 - 钩子必须是 `sh` 薄壳（LF 行尾，CRLF 会被 `sh` 读进命令），内容只有一行 `exec pwsh …`。
 - 无法用 pwsh 完成时先提案，不得自行降级。
 
@@ -124,13 +124,13 @@ SemVer `X.Y.Z`：不兼容改动升主版本；兼容新功能升次版本；兼
 | 文档格式 / 结构 | 编辑器 lint | CI `markdownlint-cli2` |
 | 内部锚点失效 | 编辑器引用提示 | CI `remark-validate-links` |
 | 外部断链 | 编辑器链接提示 | CI `markdown-link-check` |
-| 文档与代码不一致 | pre-commit 生成 + `git diff --exit-code` | CI 同一检查 |
-| 命令不可执行 | 本地试跑 | CI 抽取 README 代码块实跑 |
-| 条目字段缺失 | pre-commit 字段检查 | CI 同一检查 |
-| 类型 / 契约不一致 | 编译器（Rust / TS strict） | Clippy / ESLint |
-| 行为回归 | `cargo test` / 组件测试 | Playwright 端到端 |
-| 脚本漂移 | `.cmd` / `.bat` 计数 = 0 | CI 同一条检查 |
-| 许可污染 | `MANIFEST.md` 登记审查 | 依赖许可扫描 |
+| 文档与代码不一致 | `bun run facts`（派生事实对账） | CI `bun run verify` 的 `facts/reconcile` 步骤 |
+| 命令不可执行 | 本地试跑 | CI 抽取 README 代码块逐行实跑（递归块与 hooks 安装只读校验） |
+| 条目字段缺失 | `verify` 的台账字段检查 | CI 同一检查 |
+| 类型 / 契约不一致 | 编译器（Rust / TS strict） | Clippy / `bun run test:web` 契约回归 |
+| 行为回归 | `cargo test` / `bun run test:web` | `bun run build:web` + 打包后冷启动断言 |
+| 脚本漂移 | `.cmd` / `.bat` 计数 = 0 | CI 脚本基线与 `ps-syntax` 工作流同一条检查 |
+| 许可污染 | `MANIFEST.md` 登记审查 | `cargo deny` + `scripts/npm-licenses.ps1` 依赖许可扫描 |
 
 最后一行「删改未说明理由」「内容过期未删除」只有定期审查一条路径，无自动判据——因此定期清理节点必须写进排期，否则这两类缺陷完全没有拦截。
 

@@ -23,7 +23,7 @@
     每一轮允许的最长启动耗时（毫秒），默认 3000。
 
 .PARAMETER Runs
-    重复测量轮数，默认 3。每轮独立计时，不预热、不取最优值。
+    重复测量轮数，默认 3（1–100，非正数直接拒绝，不允许 0 轮空跑报 PASS）。每轮独立计时，不预热、不取最优值。
 
 .PARAMETER TimeoutMs
     单轮等待窗口出现的超时（毫秒），超过即判失败，默认 10000。
@@ -35,8 +35,11 @@
 [CmdletBinding()]
 param(
     [string]$Exe,
+    [ValidateRange(1, 2147483647)]
     [int]$ThresholdMs = 3000,
+    [ValidateRange(1, 100)]
     [int]$Runs = 3,
+    [ValidateRange(1, 2147483647)]
     [int]$TimeoutMs = 10000
 )
 

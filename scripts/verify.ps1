@@ -1,7 +1,7 @@
 #requires -Version 7.4
 <#
 .SYNOPSIS
-    唯一验收入口：文档结构、字段、链接、根目录白名单、脚本基线与代码校验。
+    唯一验收入口：文档结构、字段、链接、根目录白名单、脚本基线、派生事实、前端与 Rust 代码校验。
 
 .DESCRIPTION
     任一步骤失败即整体失败（退出码 1）。禁止通过 --no-verify、注释检查或放宽规则等方式绕过。
@@ -27,6 +27,10 @@ $repo = Split-Path -Parent $PSScriptRoot
 $script:Failures = @()
 $script:Steps = @()
 
+# 固定工作目录：从任意目录调用时，相对路径（docs/、package.json 等）都按仓库根解析
+Push-Location -LiteralPath $repo
+try {
+
 function Write-Step([string]$Name, [string]$Status, [string]$Detail = '') {
     $script:Steps += [pscustomobject]@{ Name = $Name; Status = $Status; Detail = $Detail }
     $line = '[{0}] {1}' -f $Status.PadRight(6), $Name
@@ -48,6 +52,19 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
 }
 
 function Fail([string]$Message) { throw $Message }
+
+# 调用外部命令并捕获退出码：stderr 重定向在 $ErrorActionPreference='Stop' 下会变成终止错误，
+# 因此临时降级为 Continue，确保按真实退出码判定。
+function Invoke-External([string]$Command, [string[]]$Arguments) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $Command @Arguments 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $prev }
+    return [pscustomobject]@{ Code = $code; Output = ($out | Out-String).Trim() }
+}
 
 # 已跟踪 + 未跟踪（排除 .gitignore）——只看 ls-files 会漏掉尚未 git add 的散落文件
 function Get-RepoFiles {
@@ -129,11 +146,22 @@ Invoke-Step 'layout/root-whitelist' {
 Invoke-Step 'scripts/baseline' {
     $bad = (Get-RepoFiles) | Where-Object { $_ -match '\.(cmd|bat)$' }
     if ($bad) { Fail "存在 .cmd / .bat: $($bad -join ', ')" }
-    # 用拼接构造模式，避免本文件自身的检测规则被匹配到
-    $pat = 'cmd' + [char]46 + 'exe|powershell' + [char]46 + 'exe'
-    $hits = Select-String -Path (Join-Path $repo 'scripts/*.ps1'), (Join-Path $repo 'scripts/hooks/*.ps1') -Pattern $pat -ErrorAction SilentlyContinue
-    if ($hits) { Fail "脚本中出现 cmd / powershell 调用: $($hits[0].Path):$($hits[0].LineNumber)" }
-    '0 个 .cmd/.bat；脚本未调用 cmd / powershell'
+    # 递归覆盖 scripts/、.github/workflows/、.husky/；用拼接构造模式，避免本文件自身的检测规则被匹配到
+    $dot = [char]46
+    $pat = '(?i)\bcmd(?:\' + $dot + 'exe)?\s+/c\b|\bpowershell(?:\' + $dot + 'exe)?\s+-(?:NoLogo|NoProfile|File|Command|EncodedCommand)\b'
+    $targets = @(Get-RepoFiles | Where-Object {
+        $_ -match '^(scripts/|\.github/workflows/|\.husky/)' -and
+        ($_ -match '\.(ps1|yml|yaml)$' -or $_ -match '^\.husky/[^/]+$')
+    })
+    $hits = @()
+    foreach ($rel in $targets) {
+        $full = Join-Path $repo $rel
+        if (Test-Path -LiteralPath $full) { $hits += @(Select-String -LiteralPath $full -Pattern $pat) }
+    }
+    if ($hits.Count -gt 0) {
+        Fail "脚本中出现 cmd / powershell 调用: $($hits[0].Path):$($hits[0].LineNumber)"
+    }
+    "$($targets.Count) 个脚本/CI/hook 文件；0 个 .cmd/.bat；未调用 cmd / powershell"
 }
 
 # ---------------------------------------------------------------- 6. 文档格式
@@ -164,9 +192,12 @@ Invoke-Step 'facts/reconcile' {
 Invoke-Step 'docs/lint' {
     $entry = Join-Path $repo 'node_modules/markdownlint-cli2/markdownlint-cli2.mjs'
     if (-not (Test-Path -LiteralPath $entry)) { Fail '未安装 markdownlint-cli2（先运行 bun install）' }
-    & bun $entry --config (Join-Path $repo 'config/markdownlint-cli2.jsonc') 'README.md' 'AGENTS.md' 'DECISIONS.md' 'TASKS.md' 'MANIFEST.md' 'docs/*.md'
-    if ($LASTEXITCODE -ne 0) { Fail "markdownlint-cli2 退出码 $LASTEXITCODE" }
-    '零告警'
+    # 与 docs/links-internal 一致：全部受版本控制的 Markdown 都过一遍，不写死清单
+    $targets = @(Get-RepoFiles | Where-Object { $_ -match '\.md$' } | Sort-Object)
+    if ($targets.Count -eq 0) { Fail '没有可校验的 Markdown 文件' }
+    $r = Invoke-External 'bun' (@($entry, '--config', (Join-Path $repo 'config/markdownlint-cli2.jsonc')) + $targets)
+    if ($r.Code -ne 0) { Fail "markdownlint-cli2 退出码 $($r.Code)：$($r.Output)" }
+    "$($targets.Count) 个 Markdown 文件：零告警"
 }
 
 # ---------------------------------------------------------------- 8. 内部链接与锚点
@@ -200,25 +231,40 @@ else { Write-Step 'docs/links-external' 'SKIP' '按参数跳过（交付说明�
 # ---------------------------------------------------------------- 10. README 命令块
 if (-not $NoDocCommands) {
     Invoke-Step 'docs/commands' {
-        $readme = Get-Content -LiteralPath (Join-Path $repo 'README.md') -Raw
-        $blocks = [regex]::Matches($readme, '(?ms)```powershell\r?\n(.*?)```')
-        if ($blocks.Count -eq 0) { Fail 'README 无 powershell 代码块' }
-        foreach ($b in $blocks) {
-            $cmd = $b.Groups[1].Value.Trim()
-            # 递归入口：任何一行以 bun (run) verify* 或 pwsh ...verify.ps1 开头都跳过，
-            # 否则 verify:fast / 带参数的 verify 会把当前脚本再拉起来一次
-            if ($cmd -match '(?m)^\s*(?:bun\s+(?:run\s+)?verify|pwsh[^\r\n]*scripts[/\\]verify\.ps1)') { continue }
-            Push-Location -LiteralPath $repo
-            try {
-                $out = & pwsh -NoLogo -NoProfile -Command $cmd 2>&1
-                if ($LASTEXITCODE -ne 0) { Fail "命令块失败: $cmd" }
-            }
-            finally { Pop-Location }
-        }
-        "$($blocks.Count) 个命令块可执行"
+        $checker = Join-Path $repo 'scripts/check-doc-commands.ps1'
+        if (-not (Test-Path -LiteralPath $checker)) { Fail '缺少 scripts/check-doc-commands.ps1' }
+        $r = Invoke-External 'pwsh' @('-NoLogo', '-NoProfile', '-File', $checker, '-Repo', $repo)
+        if ($r.Code -ne 0) { Fail "README 命令块验收失败（退出码 $($r.Code)）：$($r.Output)" }
+        $r.Output
     }
 }
 else { Write-Step 'docs/commands' 'SKIP' '按参数跳过' }
+
+# ---------------------------------------------------------------- 10b. 前端校验
+Invoke-Step 'web/typecheck' {
+    $r = Invoke-External 'bun' @('run', 'typecheck')
+    if ($r.Code -ne 0) { Fail "bun run typecheck 退出码 $($r.Code)：$($r.Output)" }
+    'TypeScript 类型检查通过'
+}
+Invoke-Step 'web/test:web' {
+    $r = Invoke-External 'bun' @('run', 'test:web')
+    if ($r.Code -ne 0) { Fail "bun run test:web 退出码 $($r.Code)：$($r.Output)" }
+    '前端逻辑测试全部通过'
+}
+Invoke-Step 'web/build:web' {
+    $r = Invoke-External 'bun' @('run', 'build:web')
+    if ($r.Code -ne 0) { Fail "bun run build:web 退出码 $($r.Code)：$($r.Output)" }
+    '前端构建通过'
+}
+
+# ---------------------------------------------------------------- 10c. npm 许可扫描
+Invoke-Step 'npm/licenses' {
+    $scanner = Join-Path $repo 'scripts/npm-licenses.ps1'
+    if (-not (Test-Path -LiteralPath $scanner)) { Fail '缺少 scripts/npm-licenses.ps1' }
+    $r = Invoke-External 'pwsh' @('-NoLogo', '-NoProfile', '-File', $scanner, '-Repo', $repo)
+    if ($r.Code -ne 0) { Fail "npm 许可扫描未通过（退出码 $($r.Code)）：$($r.Output)" }
+    $r.Output
+}
 
 # ---------------------------------------------------------------- 11. SemVer
 Invoke-Step 'version/semver' {
@@ -301,7 +347,12 @@ Write-Host ('=' * 62)
 if ($script:Failures.Count -gt 0) {
     Write-Host "FAIL  共 $($script:Failures.Count) 项失败："
     $script:Failures | ForEach-Object { Write-Host "  - $_" }
-    exit 1
+    $exitCode = 1
 }
-Write-Host 'PASS  全部检查通过（唯一验收入口 bun run verify）'
-exit 0
+else {
+    Write-Host 'PASS  全部检查通过（唯一验收入口 bun run verify）'
+    $exitCode = 0
+}
+}
+finally { Pop-Location }
+exit $exitCode

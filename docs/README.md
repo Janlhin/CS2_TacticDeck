@@ -21,5 +21,6 @@
 | 变更记录 | 各版本显著变更 | [CHANGELOG.md](../CHANGELOG.md) |
 | Bun 版本锁 | 工具链版本守卫值（`verify` 的 `toolchain/bun` 步骤比对） | [.bun-version](../.bun-version) |
 | 前端依赖登记 | npm 依赖与版本（由 Bun 安装驱动） | [package.json](../package.json) |
-| 验收入口脚本 | 唯一校验链：文档、链接、白名单、脚本基线与 Rust 检查 | [scripts/verify.ps1](../scripts/verify.ps1) |
+| 验收入口脚本 | 唯一校验链：文档、链接、白名单、脚本基线、派生事实、前端与 npm 许可、Rust 检查 | [scripts/verify.ps1](../scripts/verify.ps1) |
+| npm 许可扫描脚本 | 逐包核对 `node_modules` 的 `package.json#license` 与白名单 | [scripts/npm-licenses.ps1](../scripts/npm-licenses.ps1) |
 | 事实对账脚本 | 版本串、技术栈、文档路径、命令行开关、文档索引与基线 | [scripts/facts.ps1](../scripts/facts.ps1) |
