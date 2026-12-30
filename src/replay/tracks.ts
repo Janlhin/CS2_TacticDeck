@@ -153,15 +153,29 @@ export function visibleCoverRange(
   count: number,
   overscan: number,
 ): CoverRange {
-  if (count <= 0 || itemHeight <= 0 || viewportHeight <= 0) {
-    return { start: 0, end: -1 };
+  const empty: CoverRange = { start: 0, end: -1 };
+  if (
+    !Number.isFinite(scrollTop) ||
+    !Number.isFinite(itemHeight) ||
+    !Number.isFinite(viewportHeight) ||
+    !Number.isFinite(count) ||
+    !Number.isFinite(overscan) ||
+    count <= 0 ||
+    itemHeight <= 0 ||
+    viewportHeight <= 0
+  ) {
+    return empty;
   }
-  const first = Math.floor(scrollTop / itemHeight);
-  const last = Math.ceil((scrollTop + viewportHeight) / itemHeight) - 1;
-  const start = Math.max(0, first - overscan);
-  const end = Math.min(count - 1, last + overscan);
+  const safeCount = Math.floor(count);
+  if (safeCount <= 0) return empty;
+  const safeScroll = Math.max(0, Math.min(scrollTop, safeCount * itemHeight));
+  const safeOverscan = Math.max(0, Math.min(Math.floor(overscan), safeCount));
+  const first = Math.floor(safeScroll / itemHeight);
+  const last = Math.ceil((safeScroll + viewportHeight) / itemHeight) - 1;
+  const start = Math.max(0, Math.min(safeCount - 1, first - safeOverscan));
+  const end = Math.min(safeCount - 1, Math.max(0, last + safeOverscan));
   if (start > end) {
-    return { start: 0, end: -1 };
+    return empty;
   }
   return { start, end };
 }
