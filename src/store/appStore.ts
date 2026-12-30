@@ -83,26 +83,54 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   loadedCount: () => countLoaded(get().views),
 
-  loadReplay: (replay, source) =>
+  loadReplay: (replay, source) => {
+    // 换回放即作废上一份回放的录像轨清单、索引与错误；同时让在途的清单请求失效
+    ++trackFetchSeq;
     set((state) => ({
       replay,
       tick: replay.rounds[0]?.startTick ?? 0,
       playing: false,
       views: bindAllSources(state.views, source),
-    })),
+      trackManifest: null,
+      trackIndex: new Map(),
+      trackError: null,
+    }));
+  },
 
   seekTick: (tick) => {
     const replay = get().replay;
-    if (!replay) return;
+    if (!replay || !Number.isFinite(tick)) return;
     set({ tick: Math.min(Math.max(0, Math.round(tick)), totalTicks(replay)) });
   },
 
   advance: (deltaMs) => {
     const { replay, tick, playing, speed } = get();
     if (!replay || !playing) return;
-    const next = tick + (deltaMs / 1000) * replay.tickRate * speed;
     const end = totalTicks(replay);
-    if (next >= end) {
+    // 任一输入非法时绝不把 NaN / 负倍率写进播放头，退回安全值并停止播放
+    if (
+      !Number.isFinite(deltaMs) ||
+      deltaMs < 0 ||
+      !Number.isFinite(tick) ||
+      !Number.isFinite(speed) ||
+      speed <= 0 ||
+      !Number.isFinite(end)
+    ) {
+      const safeStart = Number.isFinite(replay.rounds[0]?.startTick)
+        ? (replay.rounds[0]?.startTick ?? 0)
+        : 0;
+      const safeTick = Number.isFinite(tick)
+        ? Math.min(Math.max(0, Math.round(tick)), Math.max(0, end))
+        : safeStart;
+      set({
+        tick: safeTick,
+        playing: false,
+        speed: Number.isFinite(speed) && speed > 0 ? speed : 1,
+      });
+      return;
+    }
+    const next = tick + (deltaMs / 1000) * replay.tickRate * speed;
+    if (!Number.isFinite(next) || next >= end) {
       set({ tick: end, playing: false });
       return;
     }
@@ -111,9 +139,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   togglePlay: () => set((state) => ({ playing: !state.playing })),
 
-  setSpeed: (speed) => set({ speed }),
+  setSpeed: (speed) => {
+    if (!Number.isFinite(speed) || speed <= 0) return;
+    set({ speed });
+  },
 
-  setTrackSource: (source) => set({ trackSource: source }),
+  setTrackSource: (source) => {
+    ++trackFetchSeq;
+    set({
+      trackSource: source,
+      trackManifest: null,
+      trackIndex: new Map(),
+      trackError: null,
+    });
+  },
 
   // 索引在清单注入这一刻构建一次；切主路径只做 Map 查表，不再重解析或重排清单
   setTrackManifest: (manifest) =>
@@ -130,7 +169,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().setTrackManifest(parseTrackManifest(raw));
     } catch (error) {
       if (seq !== trackFetchSeq) return;
-      set({ trackError: errorText(error) });
+      // 拉取失败不留上一份回合的轨，避免显示与当前回合不符的旧清单
+      set({ trackManifest: null, trackIndex: new Map(), trackError: errorText(error) });
     }
   },
 
