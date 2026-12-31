@@ -193,3 +193,16 @@
 - **被否决的替代方案与理由**：① *回到 Node 26 + pnpm*——最"无主"、EOL 风险最低，但需另装 vitest / prettier / eslint 三套件，工具面积比 Bun 大；② *继续用 Deno 到 2027-10*——短期最省事，但届时代码量更大、迁移成本更高，且 LTS 只到 2027-01；③ *Nix / 独立便携运行时*——对 Windows 本地开发与 CI 都增加一层不必要的引导。
 - **影响范围**：`package.json`（`scripts` + `packageManager`）、`bun.lock`、`.bun-version`、删除 `deno.json` / `deno.lock` / `.deno-version`、`tests/*.test.ts`（`Deno.test` → `bun:test`，对象式用例改函数式）、`scripts/verify.ps1`（工具调用与 `toolchain/bun` 步骤）、`scripts/build.ps1`、`scripts/hooks/commit-msg.ps1`、`src-tauri/tauri.conf.json`（`beforeDevCommand` / `beforeBuildCommand`）、`src/App.tsx` 底栏文案、`.github/workflows/verify.yml`、`README.md`、`AGENTS.md`、`docs/engineering-standards.md`、`TASKS.md`（W-08）。
 - **复审条件**：① Bun 1.4.x 之外的大版本升级需单独提案；② 若 Bun 在 Windows 上出现 Tauri 打包失败或测试退出码失真，回退为"Node + pnpm 跑测试/构建、Bun 仅作可选加速"，并重开本节；③ 若 Anthropic 改变 Bun 的开源策略或出现停止维护迹象，按同一标准重新评估（Node 作为兜底）。
+
+## D-017 chalk / ansi-styles 传递依赖用 overrides 恢复到降级前大版本
+
+- **日期**：2026-12-31
+- **决策**：`package.json` 增加 `overrides`（`chalk: ^6.0.0`、`ansi-styles: ^6.0.0`），把因引入 `license-checker-rseidelsohn`（其依赖钉死 `chalk@4.1.2` 精确版本）而在 `bun.lock` 扁平单槽里被连带的 chalk 6.0.1→4.1.2、ansi-styles 6.2.3→4.3.0 降级恢复到降级前的大版本；其余传递依赖漂移（glob / minimatch / lru-cache 等）不强行恢复，按嵌套解析现状接受并在本条披露。
+- **背景**：license-checker-rseidelsohn@5.0.1 的依赖表精确钉死 `@npmcli/arborist@9.6.0`、`chalk@4.1.2` 等，Bun 锁文件对同名包取扁平唯一版本，导致既有工具链（markdown-link-check 要 chalk ^6、unified-args 要 chalk ^5）被整体拉回 chalk 4（2022 年版本）。三方审查（C-05）指出这是未披露的依赖漂移，要求评估 overrides 恢复或书面接受降级。
+- **被采纳方案**：overrides 强制 chalk ^6 / ansi-styles ^6。可行性已实测：license-checker-rseidelsohn 是 ESM 包（`"type": "module"`、`import chalk from 'chalk'`），import ESM-only 的 chalk 6 没有兼容问题；`bun install` 后 bun.lock 恢复 chalk 6.0.1 / ansi-styles 6.2.3，`scripts/license-web.ps1` 正例退出 0（518 包，chalk 4 的传递依赖 supports-color 等随之消失），`bun run test:web` 63 pass / 2 skip / 0 fail，markdownlint-cli2 实测正常。
+- **被否决的替代方案与理由**：
+  - *接受降级并仅在文档披露*：降级本可避免，而 overrides 已实测无兼容代价，没有理由停在更旧的 chalk 4；
+  - *glob / minimatch / lru-cache 一并用 overrides 恢复*：不可行也无必要——这些包在锁内已有嵌套副本按各自消费者的语义版本范围解析（unified-engine→glob@10.4.5、@npmcli/config→minimatch@9.0.9、proxy-agent→lru-cache@7.18.3），行为未被改变；强行把根版本压回去反而会和 license-checker 钉死的 arborist@9.6.0（要求 minimatch ^10 / lru-cache ^11）冲突；
+  - *bunx 临时隔离安装扫描器*：引入第二套不进锁文件的依赖状态，验收可复现性更差（R3-03 的备选）。
+- **影响范围**：`package.json`（overrides）、`bun.lock`（chalk / ansi-styles 及其传递依赖）、依赖许可分布（包数 525→518）。
+- **复审条件**：① license-checker-rseidelsohn 上游放宽 chalk 范围或改钉高版本时，移除 overrides；② 未来若有新的依赖把 chalk 拉回 4.x 且与 overrides 冲突，重估本条；③ 若某工具链在 chalk 6 下出现输出异常，回退为"接受降级并披露"并更新本条。

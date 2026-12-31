@@ -6,6 +6,10 @@
   "description": "本地优先的 CS2 多 POV 战术复盘工作台",
   "type": "module",
   "packageManager": "bun@1.4.4",
+  "overrides": {
+    "chalk": "^6.0.0",
+    "ansi-styles": "^6.0.0"
+  },
   "scripts": {
     "verify": "pwsh -NoLogo -NoProfile -File scripts/verify.ps1",
     "verify:fast": "pwsh -NoLogo -NoProfile -File scripts/verify.ps1 -NoExternal",
