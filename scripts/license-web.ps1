@@ -39,64 +39,19 @@ if (-not (Test-Path -LiteralPath $entry)) {
 }
 
 # ---------------------------------------------------------------------------
-# 判定辅助
+# 判定辅助：SPDX 表达式求值在 scripts/license-expression.psm1（可被负例测试直接复用）
+# 口径：AND 全部分支通过才通过；OR 任一分支通过即通过（license 数组按 OR 拼接，双许可/多文件
+#   混杂取最宽松分支，C-07 保留的口径）；forbidden（copyleft 红线）为硬拒绝——表达式任何位置
+#   命中即整体拒绝，不因 OR 兜底放行（C-01）；括号按递归下降保留求值，严禁剥括号。
 # ---------------------------------------------------------------------------
+
+Import-Module (Join-Path $PSScriptRoot 'license-expression.psm1') -Force
 
 function Split-PackageKey([string]$Key) {
     if ($Key -match '^(@[^@/]+/[^@]+|[^@]+)@(.+)$') {
         return [pscustomobject]@{ Name = $Matches[1]; Version = $Matches[2] }
     }
     return [pscustomobject]@{ Name = $Key; Version = '' }
-}
-
-function Test-Forbidden([string]$Token) {
-    foreach ($prefix in $forbiddenPrefixes) {
-        if ($Token.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
-    }
-    return $false
-}
-
-function Test-Leaf([string]$Token) {
-    $t = $Token.Trim()
-    if ([string]::IsNullOrWhiteSpace($t)) {
-        return [pscustomobject]@{ Pass = $false; Reason = '许可缺失（package.json 未声明 license）' }
-    }
-    if ($unrecognized -contains $t) {
-        return [pscustomobject]@{ Pass = $false; Reason = "未识别/无许可声明（$t）" }
-    }
-    if (Test-Forbidden $t) {
-        return [pscustomobject]@{ Pass = $false; Reason = "命中禁止许可 $t" }
-    }
-    if ($allow -contains $t) {
-        return [pscustomobject]@{ Pass = $true; Reason = '' }
-    }
-    return [pscustomobject]@{ Pass = $false; Reason = "未登记许可 $t" }
-}
-
-function Test-Expression([string]$Expression) {
-    $e = $Expression.Trim() -replace '[()]', ''
-    if ([string]::IsNullOrWhiteSpace($e)) {
-        return [pscustomobject]@{ Pass = $false; Reason = '许可缺失（package.json 未声明 license）' }
-    }
-    # SPDX 运算符必须大写；用大小写敏感匹配，避免把 "GPL-3.0-or-later" 中的 or 误判为 OR
-    if ($e -cmatch '\bOR\b') {
-        $branches = $e -csplit '\s+OR\s+'
-        foreach ($branch in $branches) {
-            $r = Test-Expression $branch
-            if ($r.Pass) { return $r }
-            $last = $r
-        }
-        return $last
-    }
-    if ($e -cmatch '\bAND\b') {
-        $branches = $e -csplit '\s+AND\s+'
-        foreach ($branch in $branches) {
-            $r = Test-Expression $branch
-            if (-not $r.Pass) { return $r }
-        }
-        return [pscustomobject]@{ Pass = $true; Reason = '' }
-    }
-    return Test-Leaf $e
 }
 
 # ---------------------------------------------------------------------------
@@ -139,7 +94,8 @@ foreach ($prop in $records) {
         continue
     }
 
-    $result = Test-Expression $license
+    $result = Test-LicenseExpression -Expression $license `
+        -Allow $allow -ForbiddenPrefixes $forbiddenPrefixes -Unrecognized $unrecognized
     if (-not $result.Pass) {
         $rejected += [pscustomobject]@{
             Name    = $pkg.Name
