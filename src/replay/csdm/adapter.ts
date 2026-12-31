@@ -148,7 +148,9 @@ function toKills(replay: Replay): Kill[] {
       killerSteamId: slotSteamId(event.killer),
       killerName: playerNameAtSlot(replay, event.killer),
       killerSide: killerTeam,
-      killerTeamName: killerTeam,
+      // F-09（与 C-13 同型）：killerTeamName 需要队名而 Replay 契约没有队名映射
+      // （PlayerMeta.team 只有 side），不再误填 side 值，置空待 Q-B 裁决。
+      killerTeamName: '',
       killerX: 0,
       killerY: 0,
       killerZ: 0,
@@ -157,7 +159,7 @@ function toKills(replay: Replay): Kill[] {
       victimSteamId: slotSteamId(event.victim),
       victimName: playerNameAtSlot(replay, event.victim),
       victimSide: victimTeam,
-      victimTeamName: victimTeam,
+      victimTeamName: '', // F-09：同 killerTeamName，置空待 Q-B
       victimX: 0,
       victimY: 0,
       victimZ: 0,

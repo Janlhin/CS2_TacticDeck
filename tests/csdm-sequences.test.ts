@@ -356,6 +356,20 @@ test('适配层：回合 startTick/freezetimeEndTick 钳 ≥1；winnerSide 为 s
   assert(second.winnerSide === 't', `winnerSide 应为 side 't'，实际 ${second.winnerSide}`);
 });
 
+test('适配层：kill 的 killer/victimTeamName 不再误填 side，置空待 Q-B（F-09，与 C-13 同型）', () => {
+  const replay: Replay = makeReplay({
+    rounds: [{ index: 0, startTick: 0, endTick: 640, winner: 'ct' }],
+    events: [{ tick: 100, killer: 1, victim: 2, headshot: false }],
+  });
+  const match = replayToCsdmMatch(replay);
+  const kill = match.kills[0];
+  if (!kill) throw new Error('击杀缺失');
+  assert(kill.killerSide === 'ct', `killerSide 应为 side 'ct'，实际 ${kill.killerSide}`);
+  assert(kill.victimSide === 't', `victimSide 应为 side 't'，实际 ${kill.victimSide}`);
+  assert(kill.killerTeamName === '', `killerTeamName 不应误填 side，实际 ${kill.killerTeamName}`);
+  assert(kill.victimTeamName === '', `victimTeamName 不应误填 side，实际 ${kill.victimTeamName}`);
+});
+
 test('适配层：slot ↔ 伪 steamId 双向映射闭环', () => {
   for (const slot of [1, 5, 10]) {
     const steamId = slotSteamId(slot);
