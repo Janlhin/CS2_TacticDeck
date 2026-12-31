@@ -2,7 +2,7 @@
 
 本文件描述 T-07「视频条：N 路封面 + 懒加载 + 点击切主」的清单契约、注入方式、懒加载与切主规则，以及当前限制。对应前端代码在 `src/replay/tracks.ts`（纯逻辑）、`src/components/VideoBar.tsx`（封面条与主视频区）、`src/store/appStore.ts`（清单状态与选择器）。
 
-本轮只到可视化与逻辑层：不加载任何真实封面或视频，清单里的 `cover` / `video` 都是占位路径字符串，测试与浏览器预览由假清单驱动。
+清单本身是可视化与逻辑层契约；浏览器冒烟用的占位媒体由脚本现场生成（不入库），真实录制品仍待录制来源裁决。同步层映射与 seek 规划见 [video-sync.md](video-sync.md)。
 
 ## 字段契约
 
@@ -69,11 +69,36 @@
 
 ## 当前限制
 
-- **无真实素材**：仓库内不提交封面与视频文件，清单里的 `cover` / `video` 是占位字符串；本轮没有真实封面图、没有真实录像文件，也未验证媒体解码与播放。
+- **占位媒体不入库**：仓库内不提交封面与视频文件，清单里的 `cover` / `video` 是路径字符串；浏览器冒烟用的占位 mp4 由 ffmpeg 现场生成到临时目录、结束清理，不进版本库。真实录制文件的分辨率、码率与长时长表现尚未验证。
 - **录制来源未决（Q-01）**：本地 HLAE + 自建抓屏，还是服务端录制，尚未裁决；录制品的产出通道、分辨率与存储位置都依赖该结论。
 - **POV 单人契约未决（Q-06）**：个人 POV 录像只有 1 名 controller，现有十人 `replay.json` 契约覆盖不了；单人槽位与降级 schema 的走向尚未裁决。
-- **未做播放对齐**：视频元素本轮 `muted`、不自动播放，未接播放头同步、seek 对齐与音画同步；这些属于后续同步层职责。
+- **播放对齐只接了暂停态定位**：视频元素 `muted`、不自动播放；暂停态已能按共享 tick 定位主轨视频，播放中反向跟随、漂移自动校正与音画同步仍属后续同步层职责，映射规则见 [video-sync.md](video-sync.md)。
 - **视口预判未接**：区间渲染已接线并有单测覆盖（滚动事件 + `ResizeObserver` 实测容器宽度）；尚未做 `IntersectionObserver` 级的视口预判，无法在封面临近可视区前提前准备。
+
+## 真实媒体冒烟
+
+浏览器实测链路与本机环境：
+
+- 环境：Windows 11 企业版 Insider（NT 10.0.26320.0）、Chrome 158.0.8127.88（new headless）、ffmpeg / ffprobe 9.1-full_build（gyan.dev）、bun 1.4.4、Vite 8.3.8。
+- 链路：`scripts/make-placeholder-video.ps1` 现场生成 3 路占位 mp4 → `vite build` 出静态包 → `scripts/preview-server.mjs` 托管 → `scripts/media-smoke.mjs` 用 puppeteer-core 直连本机 Chrome 做断言（不下载浏览器、不靠截图目测）。
+- 占位媒体参数：libx264 / yuv420p，320×180，30 fps，5 s/路，关键帧间隔 1 s（GOP=30 帧）；三路 tick 区间 0..320、160..480、320..640，tickRate=64。
+
+本机两次采样实测数字（机器负载不同会有波动，下列为两次运行的区间，非承诺上限）：
+
+| 断言项 | 实测结果 |
+|---|---|
+| 初始主轨解码 | `videoWidth=320`、`videoHeight=180`、`readyState=4`；首帧呈现 9.80–10.20 ms |
+| 单挂载 | 初始 5 次采样 `<video>` 元素数均为 1；切主后仍为 1，`src` 跟随更换 |
+| 切主首帧（3 轮/次） | 4.50–4.60 ms；两次最大均为 4.60 ms，中位 4.60 ms |
+| 切主全程（点击封面 → 新轨就绪） | 46.00–46.60 ms；最大 46.60 ms，中位 46.40–46.50 ms |
+| seek 定位（P2 中点 tick 320） | 目标 2.5000 s，实际 `currentTime=2.5000 s`，回算 `videoTick=320`；两次偏差均为 0.000 tick / 0.00 ms；定位帧首帧 2.60–4.40 ms |
+
+排查中确认的环境约束：
+
+- 本机 Vite dev server 在依赖预优化阶段永久挂起（TCP 可 accept 但不回包），因此冒烟链路不走 dev，改为构建静态包 + 零依赖静态服务。
+- 占位视频必须带 1 s 关键帧间隔：整段只有首帧关键帧时 Chrome 无法 seek 到中段，`currentTime` 会被弹回 0。
+- 静态服务必须响应 Range / 206 分段请求；不返回分段内容时浏览器放弃定位，seek 落不下去。
+- 冒烟页注册 `requestVideoFrameCallback` 必须早于 `load()` 或赋值 `currentTime`：暂停态首帧一旦在回调注册前上屏，就不会再有下一帧回调。
 
 ## 与代码的对应关系
 
@@ -85,6 +110,8 @@
 | 懒加载 / 挂载策略 | `src/replay/tracks.ts`：`visibleCoverRange`、`sliceTracksByRange`、`mountedVideoSlots` |
 | 清单状态与选择器 | `src/store/appStore.ts`：`trackManifest`、`trackIndex`、`setTrackSource`、`setTrackManifest`、`fetchTracks`、`activeTrack` |
 | 封面条与主视频区 | `src/components/VideoBar.tsx` |
+| 同步层映射与 seek 规划 | `src/replay/sync.ts`、`tests/sync.test.ts`，见 [video-sync.md](video-sync.md) |
+| 占位媒体生成 / 冒烟实测 | `scripts/make-placeholder-video.ps1`、`scripts/media-smoke.ps1`、`scripts/media-smoke.mjs`、`scripts/preview-server.mjs`、`tests/harness/media-smoke.html` |
 | 纯逻辑回归 | `tests/video-bar.test.ts` |
 
 工程规范见 [engineering-standards.md](engineering-standards.md)。

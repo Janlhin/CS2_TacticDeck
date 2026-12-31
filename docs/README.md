@@ -15,6 +15,7 @@
 | 来源登记 | 第三方二进制 / 源码的 URL、版本、SHA256 与许可结论 | [MANIFEST.md](../MANIFEST.md) |
 | replay.json 字段 | 导出产物 `replay.json` 的字段、单位、实测值与校验清单 | [replay-json-fields.md](replay-json-fields.md) |
 | 录像轨清单 | T-07 视频条的清单契约、懒加载与切主规则 | [video-track-manifest.md](video-track-manifest.md) |
+| 视频 tick 同步层 | `src/replay/sync.ts` 的时间基、tick ↔ 秒映射、seek 容差与 Rust `TickClock` 的职责边界 | [video-sync.md](video-sync.md) |
 | CSDM 复用清单 | 从 `cs-demo-manager` 拿什么、怎么拿、改哪里 | [csdm-reuse-plan.md](csdm-reuse-plan.md) |
 | 贡献指南 | 环境要求、上手步骤、提交前检查、提交与 PR 规范 | [CONTRIBUTING.md](../CONTRIBUTING.md) |
 | 安全策略 | 威胁范围、私密报告渠道、已知缺口与安全默认 | [SECURITY.md](../SECURITY.md) |

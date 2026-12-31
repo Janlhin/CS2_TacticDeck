@@ -297,6 +297,8 @@ export default function App() {
                     activeSlot={focusSlot}
                     onSelect={setActiveView}
                     error={trackError}
+                    tick={tick}
+                    playing={playing}
                   />
                 ) : null}
                 {/* 稳定的单一 JSX 位置 + key：总览↔POV 切换不卸载 Pixi Application */}

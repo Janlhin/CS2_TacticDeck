@@ -213,3 +213,16 @@
 - **被否决的替代方案与理由**：① *把 7 条快捷入口全改成 pwsh 包装*——多出一层无业务逻辑的壳，违背"薄壳只在跨解释器时需要"；② *验收照跑 `bun run hooks`*——覆盖用户已有 hooks 路径，只读门禁产生写副作用；③ *整块跳过含 `verify` 的 README 命令块*——会让混入 `exit 1` 的块被静默放行（#80）。
 - **影响范围**：`docs/engineering-standards.md`、`scripts/verify.ps1`、`README.md`、`TASKS.md`、`SECURITY.md`、`MANIFEST.md`、`docs/third-party-notices.md`。
 - **复审条件**：若新增直接调用工具链的 npm script 且含仓库编排逻辑，须同步修订本节与 D-006；若验收需要在隔离沙箱实跑 hooks 安装，须以独立临时 git 副本为前提。
+
+## D-019 chalk / ansi-styles 传递依赖用 overrides 恢复到降级前大版本
+
+- **日期**：2026-12-31
+- **决策**：`package.json` 增加 `overrides`（`chalk: ^6.0.0`、`ansi-styles: ^6.0.0`），把因引入 `license-checker-rseidelsohn`（其依赖钉死 `chalk@4.1.2` 精确版本）而在 `bun.lock` 扁平单槽里被连带的 chalk 6.0.1→4.1.2、ansi-styles 6.2.3→4.3.0 降级恢复到降级前的大版本；其余传递依赖漂移（glob / minimatch / lru-cache 等）不强行恢复，按嵌套解析现状接受并在本条披露。需要专项披露：该 override 对声明 `chalk ^5` 的 `unified-args` 构成 semver 越权（其声明的 ^5 不被满足、实际解析到 6.0.1）——当前 Bun 不支持嵌套作用域 override（npm 的 `overrides.<pkg>.overrides` 语法未实现），维持全局覆盖是本条已知的取舍，unified-args 所在链路（markdownlint-cli2）在 chalk 6 下实测正常。
+- **背景**：license-checker-rseidelsohn@5.0.1 的依赖表精确钉死 `@npmcli/arborist@9.6.0`、`chalk@4.1.2` 等，Bun 锁文件对同名包取扁平唯一版本，导致既有工具链（markdown-link-check 要 chalk ^6、unified-args 要 chalk ^5）被整体拉回 chalk 4（2022 年版本）。三方审查（C-05）指出这是未披露的依赖漂移，要求评估 overrides 恢复或书面接受降级。
+- **被采纳方案**：overrides 强制 chalk ^6 / ansi-styles ^6。可行性已实测：license-checker-rseidelsohn 是 ESM 包（`"type": "module"`、`import chalk from 'chalk'`），import ESM-only 的 chalk 6 没有兼容问题；`bun install` 后 bun.lock 恢复 chalk 6.0.1 / ansi-styles 6.2.3，`scripts/license-web.ps1` 正例退出 0（518 包，chalk 4 的传递依赖 supports-color 等随之消失），`bun run test:web` 63 pass / 2 skip / 0 fail，markdownlint-cli2 实测正常。
+- **被否决的替代方案与理由**：
+  - *接受降级并仅在文档披露*：降级本可避免，而 overrides 已实测无兼容代价，没有理由停在更旧的 chalk 4；
+  - *glob / minimatch / lru-cache 一并用 overrides 恢复*：不可行也无必要——这些包在锁内已有嵌套副本按各自消费者的语义版本范围解析（unified-engine→glob@10.4.5、@npmcli/config→minimatch@9.0.9、proxy-agent→lru-cache@7.18.3），行为未被改变；强行把根版本压回去反而会和 license-checker 钉死的 arborist@9.6.0（要求 minimatch ^10 / lru-cache ^11）冲突；
+  - *bunx 临时隔离安装扫描器*：引入第二套不进锁文件的依赖状态，验收可复现性更差（R3-03 的备选）。
+- **影响范围**：`package.json`（overrides）、`bun.lock`（chalk / ansi-styles 及其传递依赖）、依赖许可分布（包数 525→518）。
+- **复审条件**：① license-checker-rseidelsohn 上游放宽 chalk 范围或改钉高版本时，移除 overrides；② 未来若有新的依赖把 chalk 拉回 4.x 且与 overrides 冲突，重估本条；③ 若某工具链在 chalk 6 下出现输出异常，回退为"接受降级并披露"并更新本条。

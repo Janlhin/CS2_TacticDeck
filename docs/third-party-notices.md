@@ -14,7 +14,7 @@
 | `demoparser` | github.com/LaihoE/demoparser | MIT | tick / 事件解析（sidecar） | Rust 核心未发布到 crates.io，只能走 Py/Node/WASM 绑定 |
 | `demoinfocs-golang` | github.com/markus-wa/demoinfocs-golang | MIT | 字段语义参照（Go） | 不进入运行时 |
 | `awpy` | github.com/pnxenopoulos/awpy | MIT | 算法口径验证（Python） | 不进入运行时 |
-| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 不 fork 其产品；仅取所需逻辑 |
+| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 实际搬运批次 A 见 `docs/csdm-reuse-plan.md`；一一对应的搬运文件保留上游版权头（`Copyright (c) 2014-present AkiVer` + Adapted 溯源行）；本地适配层 `src/replay/csdm/adapter.ts` 与 `settings.ts` 为本项目版权（`CS2_TacticDeck contributors`）并注明 `Informed by akiver/cs-demo-manager @ b0d3258`——它们不是上游文件的移植，仅参考其接口形状（C-02）；MIT 全文见 `docs/licenses/csdm-MIT.txt` |
 | `advancedfx`（HLAE） | github.com/advancedfx/advancedfx | MIT（**子模块除外**） | demo 相机与 tick 命令 | **外部工具调用，不内嵌**；子模块需逐项核许可 |
 | `PixiJS` | github.com/pixijs/pixijs | MIT | 2D 画布 | — |
 | `Three.js` | github.com/mrdoob/three.js | MIT | 3D 视图（M2） | — |
@@ -25,6 +25,8 @@
 | `Zustand` | github.com/pmndrs/zustand | MIT | 状态管理 | — |
 | `FFmpeg` | ffmpeg.org | LGPL 2.1+（默认构建） | 编码 / 封装 | **仅启用 nvenc / amf / mf + aac**；启用 GPL 组件会使整个产品转为 GPL，禁止 |
 | `cargo-deny` | crates.io（github.com/EmbarkStudios/cargo-deny） | MIT OR Apache-2.0 | 构建 / CI 期 Rust 依赖许可扫描 | 仅工具链，不进入运行时；版本锁定 0.22.1，配置见 `config/deny.toml` |
+| `license-checker-rseidelsohn` | npm（github.com/RSeidelsohn/license-checker-rseidelsohn） | BSD-3-Clause | 前端依赖许可扫描 | 仅工具链，不进入运行时；配置见 `config/web-licenses.json` |
+| `puppeteer-core` | npm（github.com/puppeteer/puppeteer） | Apache-2.0 | 真实媒体的浏览器冒烟验证 | 仅开发期、不进入运行时；不随包分发 Chromium，连接本机已装浏览器 |
 
 ## 2. 仅作参考，不复制代码
 
@@ -48,7 +50,7 @@
 ## 4. 风险提示
 
 - **HLAE 与 VAC**：HLAE 官方声明其为"技术意义上的 hack"，加入受 VAC 保护的服务器大概率被封。本项目只在离线 demo 模式调用，并在 UI 中显著提示。
-- **许可证传染**：新增任何依赖前先查许可证。Rust 侧已接入 `cargo deny`（0.22.1，配置 `config/deny.toml`；本地验收与 CI 均执行 `cargo deny --config config/deny.toml check licenses`）。判定口径：allow 列表只收录依赖图中实际出现的宽松许可，列入却未被任何 crate 使用的许可直接判失败；copyleft（AGPL）不进全局 allow，仅按包名对本仓库自有 crate 经 exceptions 授权，第三方依赖出现 AGPL/GPL 系列一律拒绝。npm 侧由 `scripts/npm-licenses.ps1`（白名单 `config/npm-licenses.json`）在 `bun run verify` 的 `npm/licenses` 步骤逐包扫描 `node_modules` 的 `package.json#license`，缺失字段、非白名单许可或未使用的白名单条目一律失败；不写死依赖总数，避免随锁文件漂移。
+- **许可证传染**：新增任何依赖前先查许可证。Rust 侧已接入 `cargo deny`（0.22.1，配置 `config/deny.toml`；本地验收与 CI 均执行 `cargo deny --config config/deny.toml check licenses`）。判定口径：allow 列表只收录依赖图中实际出现的宽松许可，列入却未被任何 crate 使用的许可直接判失败；copyleft（AGPL）不进全局 allow，仅按包名对本仓库自有 crate 经 exceptions 授权，第三方依赖出现 AGPL/GPL 系列一律拒绝。npm 侧有两层扫描，均为 `bun run verify` 的固定步骤：其一由 `scripts/npm-licenses.ps1`（白名单 `config/npm-licenses.json`）在 `npm/licenses` 步骤逐包扫描 `node_modules` 的 `package.json#license`，缺失字段、非白名单许可或未使用的白名单条目一律失败；不写死依赖总数，避免随锁文件漂移。其二由 `license-checker-rseidelsohn` 扫描依赖声明，配置 `config/web-licenses.json`，在 `web/license-scan` 步骤执行；口径与 Rust 侧一致：未识别/缺失许可一律判失败。前端 SPDX 表达式判定口径（`scripts/license-expression.psm1`，C-01/C-07）：**AND 全部分支通过才通过；OR 任一分支通过即通过——license 数组（双许可/多文件混杂）按 OR 拼接后取最宽松分支解释，保留原行为**；**forbidden 前缀（copyleft 红线）为硬拒绝：表达式任何位置的叶子命中 forbidden 即整体拒绝，不因 OR 的允许分支兜底放行**，与 deny.toml「第三方 GPL 一律拒绝」一致；括号表达式按保留括号的递归下降求值，AND 优先于 OR，严禁剥括号。
 - **更正机制**：若发现本项目使用了某组件却未在此登记，或对许可状态的判断有误，请开 issue，我们会修正并更新本文件。
 
 ## 5. 与本项目 AGPL-3.0-or-later 的兼容性
@@ -66,6 +68,7 @@
   - `BlueOak-1.0.0`：宽松许可（`isexe` / `minipass` / `jackspeak` 等），允许使用、修改与再分发，仅要求保留版权与许可声明。
   - `CC-BY-3.0`：署名许可（`spdx-exceptions@2.5.0` 的 SPDX 异常清单数据），非 copyleft；分发该数据时保留署名与许可声明即可并入 AGPL 作品。
   - `PSF-2.0` / `Python-2.0`：Python 软件基金会许可（`argparse@3.0.4` 与 `argparse@2.0.1`），宽松许可，允许再分发与修改，保留版权与许可声明即可；无 GPL 类传染。
+  - `(MIT AND CC-BY-3.0)`：AND 组合表达式（`spdx-ranges@2.1.1`），MIT 代码部分与 CC-BY-3.0 数据部分各自满足上方对应定性；AND 要求两个分支义务同时履行——保留 MIT 版权声明并随分发附 CC-BY-3.0 署名即可并入 AGPL 作品，无 copyleft 传染。
 
 - **GPLv3 可组合**：依 AGPL 第 13 条，可与 GPLv3 作品链接成单一作品（组合后整体按 AGPL 分发）；**GPLv2-only 不可**，引入前必须确认是 "or later"。
 - **FFmpeg（LGPL 2.1+）不内嵌**：本项目只把 FFmpeg 作为**独立进程调用**，不链接、不随包分发二进制，因此不构成 LGPL 与 AGPL 的直接组合。若将来改为随包分发 FFmpeg 二进制，必须重新评估（LGPL 2.1 无法一键升级到 AGPL），并记入 `DECISIONS.md`。

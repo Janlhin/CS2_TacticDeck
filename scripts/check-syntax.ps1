@@ -1,11 +1,11 @@
 #requires -Version 7.4
 <#
 .SYNOPSIS
-    PowerShell 脚本纯语法检查：用 Parser 解析全部 .ps1，不执行脚本本身。
+    PowerShell 脚本纯语法检查：用 Parser 解析全部 .ps1 与 .psm1，不执行脚本本身。
 
 .DESCRIPTION
     不依赖 PSScriptAnalyzer 模块。只做语法解析，报出解析错误；
-    扫描范围为 scripts/ 目录及其子目录下的 .ps1 文件。
+    扫描范围为 scripts/ 目录及其子目录下的 .ps1 与 .psm1 文件（F-07：模块文件也纳入语法门禁）。
 
 .EXAMPLE
     pwsh -NoLogo -NoProfile -File ./scripts/check-syntax.ps1
@@ -20,11 +20,11 @@ $ErrorActionPreference = 'Stop'
 
 $problems = [System.Collections.Generic.List[string]]::new()
 
-$ps1Files = @(
-    Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'scripts') -Recurse -Filter '*.ps1' -File
+$psFiles = @(
+    Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'scripts') -Recurse -File -Include '*.ps1', '*.psm1'
 )
 
-foreach ($file in $ps1Files) {
+foreach ($file in $psFiles) {
     $tokens = $null
     $errors = $null
     [System.Management.Automation.Language.Parser]::ParseFile(
@@ -44,5 +44,5 @@ if ($problems.Count -gt 0) {
     exit 1
 }
 
-Write-Host "PowerShell 语法检查通过：$($ps1Files.Count) 个 .ps1 无解析错误。" -ForegroundColor Green
+Write-Host "PowerShell 语法检查通过：$($psFiles.Count) 个 .ps1/.psm1 无解析错误。" -ForegroundColor Green
 exit 0
