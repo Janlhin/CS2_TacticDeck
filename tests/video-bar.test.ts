@@ -10,7 +10,7 @@ import {
   visibleCoverRange,
   type TrackManifest,
 } from '../src/replay/tracks.ts';
-import { tickFromVideoTime, videoTimeFromTick } from '../src/replay/sync.ts';
+import { tickFromVideoTime, videoTimeFromTick, shouldSeekOnPause, DEFAULT_TOLERANCE_TICKS } from '../src/replay/sync.ts';
 import { useAppStore } from '../src/store/appStore.ts';
 
 /** 构造一份假清单：路径字符串均为占位，不指向仓库内任何真实封面或视频文件 */
@@ -212,4 +212,28 @@ test('同步接线：轨内 tick ↔ 秒映射与端点夹紧（纯函数，不�
 
   const clamped = videoTimeFromTick(track, track.endTick + 50, manifest.tickRate);
   if (clamped.tick !== track.endTick || !clamped.clamped) throw new Error('终点外应夹紧到 endTick');
+});
+
+test('切主定位（C-03）：换源后旧 currentTime 恰好接近目标也必须 seek；同源内按 sync 层 2-tick 容差守卫', () => {
+  const manifest = buildFakeManifest(3);
+  const track = manifest.tracks[1];
+  if (!track) throw new Error('假清单应含轨');
+  const target = videoTimeFromTick(track, 320, manifest.tickRate);
+  const tolerance = DEFAULT_TOLERANCE_TICKS / manifest.tickRate; // 2 tick ≈ 31.25 ms @64，统一口径
+
+  // 模拟切主：React 先换 src，effect 跑时 video.currentTime 仍是旧轨残留值，
+  // 且恰好落在容差内——修复前会被 0.05 s 守卫跳过写入，新视频从 0 起播失同步
+  const staleCurrentTime = target.seconds - tolerance / 2;
+  if (!shouldSeekOnPause({ sourceChanged: true, currentTime: staleCurrentTime, targetSeconds: target.seconds, toleranceSeconds: tolerance })) {
+    throw new Error('换源后即使旧 currentTime 接近目标也必须无条件 seek');
+  }
+
+  // 同源：容差内不动（避免暂停态每帧无谓 seek），超容差要 seek
+  if (shouldSeekOnPause({ sourceChanged: false, currentTime: target.seconds, targetSeconds: target.seconds, toleranceSeconds: tolerance })) {
+    throw new Error('同源容差内不应 seek');
+  }
+  const drifted = target.seconds + tolerance * 2 + 0.01;
+  if (!shouldSeekOnPause({ sourceChanged: false, currentTime: drifted, targetSeconds: target.seconds, toleranceSeconds: tolerance })) {
+    throw new Error('同源超容差应 seek');
+  }
 });

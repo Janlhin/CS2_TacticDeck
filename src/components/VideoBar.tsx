@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { videoTimeFromTick } from '../replay/sync.ts';
+import { DEFAULT_TOLERANCE_TICKS, shouldSeekOnPause, videoTimeFromTick } from '../replay/sync.ts';
 import {
   mountedVideoSlots,
   selectTrack,
@@ -63,14 +63,26 @@ export function VideoBar({ manifest, index, activeSlot, onSelect, error = null, 
 
   // 暂停态按共享 tick 定位主轨视频；播放中不反向改写，避免与原生播放竞争。
   // 切主后 activeTrack 变化，本效果重跑，新元素按当前 tick 落到对应秒数。
+  // C-03：React 先换 src 再跑 effect，此刻 video.currentTime 仍是旧轨残留值——换源时必须
+  // 无条件 seek 到新轨目标秒（决策逻辑见 sync.ts shouldSeekOnPause），否则旧值恰好接近目标
+  // 时写入被跳过，新视频从 0 起播静默失同步。容差统一取 sync 层 2-tick 口径。
+  const lastVideoSrcRef = useRef<string | null>(null);
   useEffect(() => {
     if (playing || tick === null || !manifest) return;
     const track = selectTrack(index, activeSlot);
     const video = videoRef.current;
     if (!track || !video) return;
     const { seconds } = videoTimeFromTick(track, tick, manifest.tickRate);
-    // 差超过半帧（0.05 s）才改写，避免每帧把视频钉在同一位置触发无谓 seek
-    if (Math.abs(video.currentTime - seconds) > 0.05) {
+    const sourceChanged = lastVideoSrcRef.current !== track.video;
+    lastVideoSrcRef.current = track.video;
+    if (
+      shouldSeekOnPause({
+        sourceChanged,
+        currentTime: video.currentTime,
+        targetSeconds: seconds,
+        toleranceSeconds: DEFAULT_TOLERANCE_TICKS / manifest.tickRate,
+      })
+    ) {
       video.currentTime = seconds;
     }
   }, [playing, tick, manifest, index, activeSlot]);

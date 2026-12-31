@@ -150,6 +150,31 @@ export type SeekPlan = {
 };
 
 /**
+ * 暂停态定位决策（VideoBar 使用）：是否应把 `<video>` 写到目标秒。
+ *
+ * - `sourceChanged` 为 true 表示 `<video>` 刚换了 src（切主）：React 先换 src 再跑 effect，
+ *   此刻 `currentTime` 仍是旧轨残留值，用它与目标秒比较会误判为「已在目标位置」而跳过写入，
+ *   新视频会从 0 起播静默失同步——因此换源后必须无条件 seek（C-03）；
+ * - 同源内按容差守卫：差值不超 `toleranceSeconds` 不动元素，避免暂停态每帧无谓 seek。
+ *   容差建议由 sync 层口径换算：`DEFAULT_TOLERANCE_TICKS / tickRate`（2 tick ≈ 31.25 ms @64）。
+ */
+export function shouldSeekOnPause(input: {
+  sourceChanged: boolean;
+  currentTime: number;
+  targetSeconds: number;
+  toleranceSeconds: number;
+}): boolean {
+  assertFiniteNumber(input.currentTime, 'currentTime');
+  assertFiniteNumber(input.targetSeconds, 'targetSeconds');
+  assertFiniteNumber(input.toleranceSeconds, 'toleranceSeconds');
+  if (input.toleranceSeconds < 0) {
+    throw new Error(`容差秒数不能为负，实际：${String(input.toleranceSeconds)}`);
+  }
+  if (input.sourceChanged) return true;
+  return Math.abs(input.currentTime - input.targetSeconds) > input.toleranceSeconds;
+}
+
+/**
  * seek 规划：对比视频当前 tick 与主时钟目标 tick，决定要不要定位、定位到哪一秒。
  *
  * - 容差内（`|drift| ≤ toleranceTicks`）：`needsSeek = false`，目标秒数仍算出但不动元素；
