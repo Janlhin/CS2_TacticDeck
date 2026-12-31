@@ -85,26 +85,14 @@ if ($LASTEXITCODE -ne 0) {
     throw "占位视频生成失败（退出码 $LASTEXITCODE）"
 }
 
-# C-11：按 PID 精确终止本脚本拉起的进程树（bun 包装进程会再派生子进程），
-# 不再按命令行子串全机匹配——那会误杀并行会话里的同名静态服务。
+# C-11：按 PID 精确终止本脚本拉起的进程树，不再按命令行子串全机匹配——
+# 那会误杀并行会话里的同名静态服务。
+# F-04：改用 taskkill /T /F 树杀——由系统直接遍历子进程树，不再依赖 Win32_Process
+# 快照比对（快照之后新派生的孙进程会被漏杀成孤儿）。
 function Stop-ProcessTree([int]$RootId) {
     if ($RootId -le 0) { return }
-    $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-    $killIds = [System.Collections.Generic.HashSet[int]]::new()
-    [void]$killIds.Add($RootId)
-    $changed = $true
-    while ($changed) {
-        $changed = $false
-        foreach ($proc in $processes) {
-            if ($null -ne $proc -and -not $killIds.Contains([int]$proc.ProcessId) -and $killIds.Contains([int]$proc.ParentProcessId)) {
-                [void]$killIds.Add([int]$proc.ProcessId)
-                $changed = $true
-            }
-        }
-    }
-    foreach ($id in $killIds) {
-        Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-    }
+    # 目标可能已自行退出：taskkill 报「找不到进程」属预期，静默即可
+    & taskkill /T /F /PID $RootId *> $null
 }
 
 $serverProcess = $null
