@@ -197,7 +197,7 @@
 ## D-017 chalk / ansi-styles 传递依赖用 overrides 恢复到降级前大版本
 
 - **日期**：2026-12-31
-- **决策**：`package.json` 增加 `overrides`（`chalk: ^6.0.0`、`ansi-styles: ^6.0.0`），把因引入 `license-checker-rseidelsohn`（其依赖钉死 `chalk@4.1.2` 精确版本）而在 `bun.lock` 扁平单槽里被连带的 chalk 6.0.1→4.1.2、ansi-styles 6.2.3→4.3.0 降级恢复到降级前的大版本；其余传递依赖漂移（glob / minimatch / lru-cache 等）不强行恢复，按嵌套解析现状接受并在本条披露。
+- **决策**：`package.json` 增加 `overrides`（`chalk: ^6.0.0`、`ansi-styles: ^6.0.0`），把因引入 `license-checker-rseidelsohn`（其依赖钉死 `chalk@4.1.2` 精确版本）而在 `bun.lock` 扁平单槽里被连带的 chalk 6.0.1→4.1.2、ansi-styles 6.2.3→4.3.0 降级恢复到降级前的大版本；其余传递依赖漂移（glob / minimatch / lru-cache 等）不强行恢复，按嵌套解析现状接受并在本条披露。需要专项披露：该 override 对声明 `chalk ^5` 的 `unified-args` 构成 semver 越权（其声明的 ^5 不被满足、实际解析到 6.0.1）——当前 Bun 不支持嵌套作用域 override（npm 的 `overrides.<pkg>.overrides` 语法未实现），维持全局覆盖是本条已知的取舍，unified-args 所在链路（markdownlint-cli2）在 chalk 6 下实测正常。
 - **背景**：license-checker-rseidelsohn@5.0.1 的依赖表精确钉死 `@npmcli/arborist@9.6.0`、`chalk@4.1.2` 等，Bun 锁文件对同名包取扁平唯一版本，导致既有工具链（markdown-link-check 要 chalk ^6、unified-args 要 chalk ^5）被整体拉回 chalk 4（2022 年版本）。三方审查（C-05）指出这是未披露的依赖漂移，要求评估 overrides 恢复或书面接受降级。
 - **被采纳方案**：overrides 强制 chalk ^6 / ansi-styles ^6。可行性已实测：license-checker-rseidelsohn 是 ESM 包（`"type": "module"`、`import chalk from 'chalk'`），import ESM-only 的 chalk 6 没有兼容问题；`bun install` 后 bun.lock 恢复 chalk 6.0.1 / ansi-styles 6.2.3，`scripts/license-web.ps1` 正例退出 0（518 包，chalk 4 的传递依赖 supports-color 等随之消失），`bun run test:web` 63 pass / 2 skip / 0 fail，markdownlint-cli2 实测正常。
 - **被否决的替代方案与理由**：
