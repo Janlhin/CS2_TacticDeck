@@ -149,6 +149,8 @@ impl RoundPlan {
 pub enum AlignmentError {
     /// 计划里一条任务都没有
     NoTasks,
+    /// 某遍 seek_tick 不等于区间起点（首帧对齐基准）
+    SeekTickMismatch { slot: u8, base: u32, actual: u32 },
     /// 某遍首帧预期 tick 偏离基准超过容差
     FirstFrameDrift {
         slot: u8,
@@ -162,6 +164,9 @@ impl std::fmt::Display for AlignmentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NoTasks => write!(f, "计划里一条任务都没有"),
+            Self::SeekTickMismatch { slot, base, actual } => {
+                write!(f, "slot {slot} 的 seek_tick {actual} 不等于区间起点 {base}")
+            }
             Self::FirstFrameDrift {
                 slot,
                 base,
@@ -177,14 +182,24 @@ impl std::fmt::Display for AlignmentError {
 
 impl std::error::Error for AlignmentError {}
 
-/// 校验编排不变量：所有遍的预期首帧 tick 落在同一基准 tick ±2 以内。
+/// 校验编排不变量：所有遍的预期首帧 tick 落在区间起点 `plan.interval.start_tick`（= `seek_tick`）±2 以内。
 ///
-/// 只比对编排数据里的 `first_tick`，不读真实视频、不核对帧内容。
+/// 基准统一取 `plan.interval.start_tick`，而不是第一条任务自身的 `first_tick`，
+/// 避免全部轨整体漂移时自检仍误报通过。只比对编排数据，不读真实视频、不核对帧内容。
 pub fn check_first_frame_alignment(plan: &RoundPlan) -> Result<(), AlignmentError> {
-    let Some(base) = plan.tasks.first().map(|t| t.metadata_entry.first_tick) else {
+    if plan.tasks.is_empty() {
         return Err(AlignmentError::NoTasks);
-    };
+    }
+    let base = plan.interval.start_tick;
     for task in &plan.tasks {
+        let seek = task.metadata_entry.seek_tick;
+        if seek != base {
+            return Err(AlignmentError::SeekTickMismatch {
+                slot: task.slot,
+                base,
+                actual: seek,
+            });
+        }
         let actual = task.metadata_entry.first_tick;
         if actual.abs_diff(base) > FIRST_FRAME_TOLERANCE {
             return Err(AlignmentError::FirstFrameDrift {
@@ -217,11 +232,11 @@ mod tests {
         assert_eq!(plan.pass_count, 3);
         assert_eq!(
             plan.tasks[0].video_path,
-            "recordings/r4/de_mirage_round04_slot01.mp4"
+            "recordings/r4/de_mirage_round0004_slot01.mp4"
         );
         assert_eq!(plan.tasks[2].metadata_entry.slot, 10);
         assert_eq!(plan.tasks[0].metadata_entry.seek_tick, 96);
-        assert_eq!(plan.metadata_file_name(), "de_mirage_round04_meta.json");
+        assert_eq!(plan.metadata_file_name(), "de_mirage_round0004_meta.json");
     }
 
     #[test]
@@ -262,6 +277,36 @@ mod tests {
         assert!(matches!(
             check_first_frame_alignment(&plan),
             Err(super::AlignmentError::FirstFrameDrift { slot: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn alignment_rejects_uniform_global_drift_from_interval_start() {
+        let mut plan = plan_round("de_mirage", 4, interval(), 3, &[1, 5, 10], "out").unwrap();
+        for task in &mut plan.tasks {
+            task.metadata_entry.first_tick = 250;
+        }
+        assert!(matches!(
+            check_first_frame_alignment(&plan),
+            Err(super::AlignmentError::FirstFrameDrift {
+                base: 96,
+                actual: 250,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn alignment_rejects_seek_tick_off_interval_start() {
+        let mut plan = plan_round("de_mirage", 4, interval(), 2, &[1, 2], "out").unwrap();
+        plan.tasks[0].metadata_entry.seek_tick = 97;
+        assert!(matches!(
+            check_first_frame_alignment(&plan),
+            Err(super::AlignmentError::SeekTickMismatch {
+                slot: 1,
+                base: 96,
+                actual: 97,
+            })
         ));
     }
 

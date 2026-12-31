@@ -6,6 +6,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::interval::{MAX_SLOT, MIN_SLOT, MIN_START_TICK};
+use crate::naming::slot_from_video_file;
+use crate::tasks::FIRST_FRAME_TOLERANCE;
 
 /// 当前元数据 schema 版本；结构改动时递增
 pub const SCHEMA_VERSION: u32 = 1;
@@ -73,8 +75,18 @@ pub enum MetadataError {
     EmptyVideoFile { slot: u8 },
     /// schema 版本与当前契约不一致
     SchemaVersionMismatch { found: u32 },
-    /// 视频文件名不安全（绝对路径 / 上跳目录 / 盘符）
+    /// 视频文件名不安全（绝对路径 / 上跳目录 / 盘符 / 控制字符 / Windows 保留设备名）
     UnsafeVideoFile { slot: u8 },
+    /// 视频文件名中的 `_slotNN` 与轨的 `slot` 不一致（或缺少 `_slotNN`）
+    VideoFileSlotMismatch { slot: u8, found: Option<u8> },
+    /// 各轨 `seek_tick` 必须等于区间起点 `start_tick`
+    SeekTickMismatch {
+        slot: u8,
+        seek_tick: u32,
+        start_tick: u32,
+    },
+    /// 跨轨首帧 tick 极差超过 ±2（G3 首帧对齐）
+    FirstTickSpread { min: u32, max: u32, tolerance: u32 },
 }
 
 impl std::fmt::Display for MetadataError {
@@ -107,7 +119,28 @@ impl std::fmt::Display for MetadataError {
             }
             Self::UnsafeVideoFile { slot } => write!(
                 f,
-                "slot {slot} 的视频文件名不是单段文件名（含路径分隔符 / 盘符 / 上跳）"
+                "slot {slot} 的视频文件名不是安全单段文件名（路径分隔符 / 盘符 / 上跳 / 控制字符 / Windows 保留设备名）"
+            ),
+            Self::VideoFileSlotMismatch { slot, found } => write!(
+                f,
+                "slot {slot} 的视频文件名 `_slotNN` 与槽位不一致（解析到 {found:?}）"
+            ),
+            Self::SeekTickMismatch {
+                slot,
+                seek_tick,
+                start_tick,
+            } => write!(
+                f,
+                "slot {slot} 的 seek_tick {seek_tick} 不等于区间起点 {start_tick}"
+            ),
+            Self::FirstTickSpread {
+                min,
+                max,
+                tolerance,
+            } => write!(
+                f,
+                "跨轨首帧极差 {} 超过 ±{tolerance}（min={min}, max={max}）",
+                (*max).abs_diff(*min)
             ),
         }
     }
@@ -116,7 +149,8 @@ impl std::fmt::Display for MetadataError {
 impl std::error::Error for MetadataError {}
 
 impl RecordMetadata {
-    /// 校验元数据：slot 唯一且在范围内、区间自洽、首尾与 seek tick 都落在区间内。
+    /// 校验元数据：slot 唯一且在范围内、区间自洽、首尾与 seek tick 都落在区间内、
+    /// `seek_tick == start_tick`、跨轨首帧极差 ≤ 2、视频文件名安全且 `_slotNN` 与 slot 对应。
     ///
     /// 这里只编排 / 结构校验，不读真实视频，也不核对帧内容。
     pub fn validate(&self) -> Result<(), MetadataError> {
@@ -152,6 +186,8 @@ impl RecordMetadata {
         }
 
         let mut seen = std::collections::HashSet::new();
+        let mut min_first_tick = u32::MAX;
+        let mut max_first_tick = u32::MIN;
         for track in &self.tracks {
             if !(MIN_SLOT..=MAX_SLOT).contains(&track.slot) {
                 return Err(MetadataError::SlotOutOfRange { slot: track.slot });
@@ -164,6 +200,13 @@ impl RecordMetadata {
             }
             if is_unsafe_file_name(&track.video_file) {
                 return Err(MetadataError::UnsafeVideoFile { slot: track.slot });
+            }
+            let found = slot_from_video_file(&track.video_file);
+            if found != Some(track.slot) {
+                return Err(MetadataError::VideoFileSlotMismatch {
+                    slot: track.slot,
+                    found,
+                });
             }
             if track.first_tick > track.last_tick {
                 return Err(MetadataError::FirstAfterLast {
@@ -180,12 +223,35 @@ impl RecordMetadata {
                     });
                 }
             }
+            if track.seek_tick != self.start_tick {
+                return Err(MetadataError::SeekTickMismatch {
+                    slot: track.slot,
+                    seek_tick: track.seek_tick,
+                    start_tick: self.start_tick,
+                });
+            }
+            min_first_tick = min_first_tick.min(track.first_tick);
+            max_first_tick = max_first_tick.max(track.first_tick);
+        }
+        if max_first_tick.abs_diff(min_first_tick) > FIRST_FRAME_TOLERANCE {
+            return Err(MetadataError::FirstTickSpread {
+                min: min_first_tick,
+                max: max_first_tick,
+                tolerance: FIRST_FRAME_TOLERANCE,
+            });
         }
         Ok(())
     }
 }
 
-/// `video_file` 必须是单段文件名：不允许绝对路径、盘符、任一平台的分隔符或上跳段。
+/// Windows 保留设备名（大小写不敏感，匹配主名，含带扩展名与尾随空格 / 点的形式）
+const WINDOWS_RESERVED_DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// `video_file` 必须是安全单段文件名：不允许绝对路径 / 盘符 / 分隔符 / 上跳段 /
+/// 控制字符（含 NUL）/ Windows 保留设备名。
 fn is_unsafe_file_name(name: &str) -> bool {
     if name == "." || name == ".." {
         return true;
@@ -194,9 +260,21 @@ fn is_unsafe_file_name(name: &str) -> bool {
     if name.contains('/') || name.contains('\\') {
         return true;
     }
+    if name.chars().any(char::is_control) {
+        return true;
+    }
     let bytes = name.as_bytes();
     // `C:` 这类盘符前缀
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return true;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
+    WINDOWS_RESERVED_DEVICE_NAMES.contains(&stem.as_str())
 }
 
 #[cfg(test)]
@@ -206,7 +284,7 @@ mod tests {
     fn track(slot: u8, first: u32, last: u32) -> TrackMeta {
         TrackMeta {
             slot,
-            video_file: format!("de_mirage_round04_slot{slot:02}.mp4"),
+            video_file: format!("de_mirage_round0004_slot{slot:02}.mp4"),
             first_tick: first,
             last_tick: last,
             seek_tick: 96,
@@ -306,6 +384,15 @@ mod tests {
             "/abs.mp4",
             "C:abs.mp4",
             "..",
+            "a\0b.mp4",
+            "a\nb.mp4",
+            "a\u{0007}b.mp4",
+            "CON.mp4",
+            "con.mp4",
+            "nul.txt",
+            "COM1.mp4",
+            "lpt9.round0004_slot01.mp4",
+            "AUX .mp4",
         ] {
             let mut t = track(1, 96, 320);
             t.video_file = bad.to_string();
@@ -315,7 +402,7 @@ mod tests {
                     meta.validate(),
                     Err(MetadataError::UnsafeVideoFile { slot: 1 })
                 ),
-                "{bad} 应被判为不安全"
+                "{bad:?} 应被判为不安全"
             );
         }
     }
@@ -323,8 +410,61 @@ mod tests {
     #[test]
     fn accepts_plain_file_name_with_dots() {
         let mut t = track(1, 96, 320);
-        t.video_file = "de_mirage_round04.slot01.mp4".to_string();
+        t.video_file = "de_mirage.v2_round0004_slot01.mp4".to_string();
         metadata(vec![t]).validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_video_file_slot_mismatch() {
+        for (file, found) in [
+            ("de_mirage_round0004_slot02.mp4", Some(2)),
+            ("de_mirage_round0004.slot01.mp4", None),
+            ("de_mirage_round0004_slot1.mp4", None),
+            ("de_mirage_round0004_slot01_extra.mp4", None),
+        ] {
+            let mut t = track(1, 96, 320);
+            t.video_file = file.to_string();
+            let meta = metadata(vec![t]);
+            assert!(
+                matches!(
+                    meta.validate(),
+                    Err(MetadataError::VideoFileSlotMismatch { slot: 1, found: actual }) if actual == found
+                ),
+                "{file} 应与 slot 1 不匹配"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_cross_track_first_tick_spread_over_two() {
+        let meta = metadata(vec![track(1, 96, 320), track(5, 250, 320)]);
+        assert!(matches!(
+            meta.validate(),
+            Err(MetadataError::FirstTickSpread {
+                min: 96,
+                max: 250,
+                tolerance: 2,
+            })
+        ));
+        // 极差恰好 2 仍通过
+        metadata(vec![track(1, 96, 320), track(5, 98, 320)])
+            .validate()
+            .unwrap();
+    }
+
+    #[test]
+    fn rejects_seek_tick_not_equal_to_start_tick() {
+        let mut t = track(1, 96, 320);
+        t.seek_tick = 97;
+        let meta = metadata(vec![t]);
+        assert!(matches!(
+            meta.validate(),
+            Err(MetadataError::SeekTickMismatch {
+                slot: 1,
+                seek_tick: 97,
+                start_tick: 96,
+            })
+        ));
     }
 
     #[test]

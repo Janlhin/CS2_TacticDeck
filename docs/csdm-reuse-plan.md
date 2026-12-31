@@ -6,9 +6,10 @@
 |---|---|
 | 上游 | <https://github.com/akiver/cs-demo-manager> |
 | 许可证 | MIT（可商用、可修改、可再分发；义务是保留版权声明与许可全文） |
-| 锁定快照 | `b0d3258cfdb435eb6707ed8fee771774c450aa11`（短号 `b0d3258c`） |
-| 本地参考克隆 | `D:\Projects\_tmp\csdm-ref`（仓库外只读参考，不入库、不提交） |
-| 核对方式 | `git -C D:\Projects\_tmp\csdm-ref rev-parse HEAD` 必须等于上表 sha；`scripts/csdm-inventory.ps1` 退出码 0 |
+| 锁定快照 | `b0d3258cfdb435eb6707ed8fee771774c450aa11`（2026-11-16，短号 `b0d3258c`） |
+| 本地参考克隆 | 仓库外只读参考，本机路径不入库（按上游 URL 与锁定 sha 重新浅克隆即可，见第 2 节） |
+| 核对方式 | 参考克隆 `git rev-parse HEAD` 必须等于上表 sha；`scripts/csdm-inventory.ps1` 退出码 0 |
+| 登记日期 | 2026-11-18 |
 | 当前状态 | **批次 A 已搬运**（20 个一一对应文件 + 2 个本地新增文件）；批次 B / C 未搬运 |
 
 一句话：**能搬、值得搬的是纯编排逻辑；2D 板面与热图留待后续批次；游戏内插件与 Electron 主进程不搬。**

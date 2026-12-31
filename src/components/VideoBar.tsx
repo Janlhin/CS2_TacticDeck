@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_TOLERANCE_TICKS, shouldSeekOnPause, videoTimeFromTick } from '../replay/sync.ts';
 import {
   mountedVideoSlots,
@@ -44,22 +44,35 @@ export function VideoBar({ manifest, index, activeSlot, onSelect, error = null, 
   // hooks 必须先于提前 return 调用：空态分支也走同一组件实例
   const listRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const observerRef = useRef<ResizeObserver | null>(null);
   const [scrollOffset, setScrollOffset] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(COVER_VIEWPORT_FALLBACK);
 
-  // 挂载后与容器尺寸变化时同步实测值；横向条的「位置偏移」是 scrollLeft，「视口尺寸」是 clientWidth
+  // callback ref：空态切到有清单、容器真正挂载时才绑定 ResizeObserver，避免 [] effect 提前退出
+  const attachList = useCallback((node: HTMLDivElement | null) => {
+    listRef.current = node;
+    observerRef.current?.disconnect();
+    observerRef.current = null;
+    if (!node) return;
+    const sync = () => {
+      setScrollOffset(node.scrollLeft);
+      setViewportWidth(node.clientWidth);
+    };
+    sync();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(sync);
+      observer.observe(node);
+      observerRef.current = observer;
+    }
+  }, []);
+
+  // 清单切换后同步一次实际滚动位置与视口宽度
   useEffect(() => {
     const container = listRef.current;
     if (!container) return;
-    const sync = () => {
-      setScrollOffset(container.scrollLeft);
-      setViewportWidth(container.clientWidth);
-    };
-    sync();
-    const observer = new ResizeObserver(sync);
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, []);
+    setScrollOffset(container.scrollLeft);
+    setViewportWidth(container.clientWidth);
+  }, [manifest]);
 
   // 暂停态按共享 tick 定位主轨视频；播放中不反向改写，避免与原生播放竞争。
   // 切主后 activeTrack 变化，本效果重跑，新元素按当前 tick 落到对应秒数。
@@ -140,23 +153,30 @@ export function VideoBar({ manifest, index, activeSlot, onSelect, error = null, 
       </div>
 
       <div
-        ref={listRef}
+        ref={attachList}
         className="video-bar-covers"
         aria-label="录像轨封面列表"
         onScroll={(event) => setScrollOffset(event.currentTarget.scrollLeft)}
       >
-        {visibleTracks.map((track) => (
-          <button
-            key={track.slot}
-            type="button"
-            className={`video-cover${track.slot === activeSlot ? ' is-active' : ''}`}
-            onClick={() => onSelect(track.slot)}
-            title={`P${track.slot}`}
-          >
-            <img src={track.cover} alt={`P${track.slot} 封面`} loading="lazy" decoding="async" />
-            <span className="video-cover-label">P{track.slot}</span>
-          </button>
-        ))}
+        {/* 总宽占位层维持 tracks.length * COVER_ITEM_WIDTH 的可滚动宽度，避免虚拟化自锁 */}
+        <div
+          className="video-bar-covers-track"
+          style={{ width: manifest.tracks.length * COVER_ITEM_WIDTH }}
+        >
+          {visibleTracks.map((track, offset) => (
+            <button
+              key={track.slot}
+              type="button"
+              className={`video-cover${track.slot === activeSlot ? ' is-active' : ''}`}
+              style={{ left: (range.start + offset) * COVER_ITEM_WIDTH }}
+              onClick={() => onSelect(track.slot)}
+              title={`P${track.slot}`}
+            >
+              <img src={track.cover} alt={`P${track.slot} 封面`} loading="lazy" decoding="async" />
+              <span className="video-cover-label">P{track.slot}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {error ? (

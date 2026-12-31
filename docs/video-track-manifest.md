@@ -57,7 +57,7 @@
 封面与视频元素的挂载策略都是纯函数，便于无 DOM 单测：
 
 - `visibleCoverRange(scrollTop, itemHeight, viewportHeight, count, overscan)`：按滚动位置返回应请求封面的下标闭区间 `{ start, end }`；`end = -1` 表示当前无需请求封面。区间外加上下 `overscan` 缓冲行，结果夹在 `0..count-1`。
-- 封面条由 `onScroll` + `ResizeObserver` 把容器滚动偏移与实测宽度喂给 `visibleCoverRange`，再经 `sliceTracksByRange` 只渲染区间内封面；区间外的路数不挂载 DOM，不是渲染后再隐藏。单项宽度 `COVER_ITEM_WIDTH = 120`、缓冲数 `COVER_OVERSCAN = 1` 是组件模块级常量，与 `styles.scss` 中封面 `flex-basis` 写死同一数值。`<img loading="lazy" decoding="async">` 的原生懒加载只负责图片解码时机，不承担区间裁剪。
+- 封面条由 `onScroll` + `ResizeObserver` 把容器滚动偏移与实测宽度喂给 `visibleCoverRange`，再经 `sliceTracksByRange` 只渲染区间内封面；区间外的路数不挂载 DOM，不是渲染后再隐藏。单项宽度 `COVER_ITEM_WIDTH = 128`、缓冲数 `COVER_OVERSCAN = 1` 是组件模块级常量。**注意**：`styles.scss` 里封面的 `flex-basis` 目前是 `120px`，与常量 128 不一致——区间计算会略微多算几项（只多挂、不漏挂），两者以哪个为准已登记为 `TASKS.md` 的 Q-07 待裁决。`<img loading="lazy" decoding="async">` 的原生懒加载只负责图片解码时机，不承担区间裁剪。
 - `mountedVideoSlots(index, activeSlot)`：返回本轮应挂载 `<video>` 的 slot 列表，只允许主视图那一路，最多 1 个；未注入清单、主槽不在清单内或主槽为总览（0）时返回空数组。
 - 主轨 `<video>` 固定 `playsInline`、`preload="none"`，`poster` 取该轨封面；未选中的路数只留封面，不挂视频元素。
 

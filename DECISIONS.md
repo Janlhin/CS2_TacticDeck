@@ -115,7 +115,7 @@
 ## D-010 技术栈版本基线：取最新稳定版，预发布不纳入
 
 - **日期**：2026-11-16
-- **决策**：桌面壳用 Tauri `2.12.5`（stable），不采用 `3.0.0-alpha.6`；前端用 React `19.3.1`、TypeScript `7.0.2`、Vite `8.3.8`、Zustand `5.1.0`、PixiJS `8.23.0`、Sass `1.108.2`。Three.js 与 Konva 暂不进入依赖，等 M2 真正接入 3D 视图与标注层时再加。
+- **决策**：桌面壳用 Tauri `2.12.6`（stable；以根 `Cargo.lock` 的解析版本为准，不采用 `3.0.0-alpha.6`）；前端用 React `19.3.1`、TypeScript `7.0.2`、Vite `8.3.8`、Zustand `5.1.0`、PixiJS `8.23.0`、Sass `1.108.2`。Three.js 与 Konva 暂不进入依赖，等 M2 真正接入 3D 视图与标注层时再加。
 - **背景**：技术栈方向是"升级到最新"。但"最新"必须区分稳定版与预发布：Tauri 3 只有 alpha，装进基线会让整个壳层跟着漂。Three / Konva 若现在装而不用，读代码的人会把它们当既有能力，违反"登记即真实"。
 - **被采纳方案**：稳定版最新 + 实测通过（`tsc --noEmit` 与 `vite build` 均退出码 0），预发布版本只在提案中讨论。
 - **被否决的替代方案与理由**：
@@ -194,7 +194,27 @@
 - **影响范围**：`package.json`（`scripts` + `packageManager`）、`bun.lock`、`.bun-version`、删除 `deno.json` / `deno.lock` / `.deno-version`、`tests/*.test.ts`（`Deno.test` → `bun:test`，对象式用例改函数式）、`scripts/verify.ps1`（工具调用与 `toolchain/bun` 步骤）、`scripts/build.ps1`、`scripts/hooks/commit-msg.ps1`、`src-tauri/tauri.conf.json`（`beforeDevCommand` / `beforeBuildCommand`）、`src/App.tsx` 底栏文案、`.github/workflows/verify.yml`、`README.md`、`AGENTS.md`、`docs/engineering-standards.md`、`TASKS.md`（W-08）。
 - **复审条件**：① Bun 1.4.x 之外的大版本升级需单独提案；② 若 Bun 在 Windows 上出现 Tauri 打包失败或测试退出码失真，回退为"Node + pnpm 跑测试/构建、Bun 仅作可选加速"，并重开本节；③ 若 Anthropic 改变 Bun 的开源策略或出现停止维护迹象，按同一标准重新评估（Node 作为兜底）。
 
-## D-017 chalk / ansi-styles 传递依赖用 overrides 恢复到降级前大版本
+## D-017 派生事实对账作为唯一验收入口的一步
+
+- **日期**：2026-12-12
+- **决策**：新增 `scripts/facts.ps1`（`bun run facts`），并把 `facts/reconcile` 接入 `bun run verify`。对账范围：版本串跨产物、README 技术栈表与锁文件、文档内点名的仓库路径、README 命令行开关与 crate 源码、`docs/README.md` 与 `docs/` 的双向闭合、存量基线条数上限。规则与档位写进 `docs/derived-facts.md`，已知不修的差异进 `docs/fact-baseline.md`，基线头部写死条数上限。
+- **背景**：本仓的版本号、依赖清单、文档索引、路线图状态都是"从别处抄来的值"，之前全靠人记。实测已经出现真实漂移：`docs/README.md` 索引里还挂着早已删除的 `deno.json`；`CONTRIBUTING.md` 整篇仍是 Deno 命令；README 写 Tauri 2.12.5、锁文件解析到 2.12.6；README 写 Rust 1.99.1，而根 `Cargo.toml` 的 `rust-version` 是 1.90；`MANIFEST.md` 说 workspace 只有 2 个成员，实际 6 个。这些都不影响编译，因此没有任何现有门禁会报错。
+- **被采纳方案**：脚本化对账 + 基线棘轮。能机器比的一律机器比（六组检查，退出码即判据）；不能比的（示例输出、状态是否成立、上游文件树）在文档里写明"扫不到"并交给触发时机人工过。存量用"上限只降不升"约束：偿还一条就删一行、上限减一，超上限直接失败。
+- **被否决的替代方案与理由**：① *只写一份规范文档，不接门禁*——同一次提交里就已经能看到它不生效，规则会退化成注释；② *把所有派生值改成脚本生成（README 由模板渲染）*——可读性与 diff 可读性都会变差，且渲染器本身又会引入一层需要校验的东西；③ *引入通用文档校验器覆盖全部九类事实*——现成工具只覆盖外链与锚点，跨产物版本戳与计数没有通用实现，绕一圈仍要自己写对账；④ *存量差异一次性清零*——ESLint / Stylelint / Playwright 三条通道未接入，属独立工作量，硬塞进同一次提交会破坏原子化。
+- **影响范围**：`scripts/facts.ps1`（新增）、`scripts/verify.ps1`（新增 `facts/reconcile` 步骤、内部链接改为覆盖全部 Markdown）、`package.json`（`facts` 脚本）、`docs/derived-facts.md`、`docs/fact-baseline.md`（新增）、`docs/README.md`、`AGENTS.md`、`CONTRIBUTING.md`、`README.md`、`SECURITY.md`、`MANIFEST.md`、`src-tauri/Cargo.toml`（版本与 `rust-version` 改为继承 workspace）、`.github/pull_request_template.md`、`TASKS.md`。
+- **复审条件**：① 基线条数连续两个迭代不下降，说明触发时机没被执行，需重新设计巡检节奏；② 出现"脚本判错、人工判对"的误报，先改脚本的判定口径并记入本条，不许直接改基线绕过；③ ESLint / Stylelint / Playwright 任一接入后，删掉对应基线条目并同步上限；④ 新增文档方言（如 AsciiDoc）时，第 5.3 节的锚点手段要重写，不得默认沿用 Markdown 规则。
+
+## D-018 D-006 脚本转发边界澄清与验收只读化
+
+- **日期**：2026-12-31
+- **决策**：澄清 D-006「入口唯一、package.json scripts 只做 pwsh 转发」的边界：`dev` / `typecheck` / `build:web` / `tauri` / `app:dev` / `app:build` / `test:web` 是直接启动工具链二进制的原生快捷入口，不含业务逻辑，允许保留；凡涉及仓库校验、构建编排、钩子与事实对账的入口（`verify` / `verify:fast` / `facts` / `docs:check` / `build` / `test` / `app:cold-start` / `hooks`）一律转发 `pwsh -NoLogo -NoProfile -File …`。同时 `bun run verify` 对 README 中的 `bun run hooks` 改为只读校验（核对 `package.json#scripts.hooks` 与 `.husky` 存在），验收过程不得改写用户 `.git/config`。
+- **背景**：D-006 的字面表述与 `package.json` 中 7 条直接调用 vite / tsc / tauri / bun test 的脚本冲突；`docs/commands` 实跑 README 的 `bun run hooks` 会在只读验收中把 `core.hooksPath` 写进用户 `.git/config`。
+- **被采纳方案**：区分「工具链原生快捷入口」与「仓库编排入口」，前者允许直调、后者强制 pwsh 转发；验收对有 git 配置写副作用的命令只做只读校验，逐行执行其余命令并逐条检查退出码。
+- **被否决的替代方案与理由**：① *把 7 条快捷入口全改成 pwsh 包装*——多出一层无业务逻辑的壳，违背"薄壳只在跨解释器时需要"；② *验收照跑 `bun run hooks`*——覆盖用户已有 hooks 路径，只读门禁产生写副作用；③ *整块跳过含 `verify` 的 README 命令块*——会让混入 `exit 1` 的块被静默放行（#80）。
+- **影响范围**：`docs/engineering-standards.md`、`scripts/verify.ps1`、`README.md`、`TASKS.md`、`SECURITY.md`、`MANIFEST.md`、`docs/third-party-notices.md`。
+- **复审条件**：若新增直接调用工具链的 npm script 且含仓库编排逻辑，须同步修订本节与 D-006；若验收需要在隔离沙箱实跑 hooks 安装，须以独立临时 git 副本为前提。
+
+## D-019 chalk / ansi-styles 传递依赖用 overrides 恢复到降级前大版本
 
 - **日期**：2026-12-31
 - **决策**：`package.json` 增加 `overrides`（`chalk: ^6.0.0`、`ansi-styles: ^6.0.0`），把因引入 `license-checker-rseidelsohn`（其依赖钉死 `chalk@4.1.2` 精确版本）而在 `bun.lock` 扁平单槽里被连带的 chalk 6.0.1→4.1.2、ansi-styles 6.2.3→4.3.0 降级恢复到降级前的大版本；其余传递依赖漂移（glob / minimatch / lru-cache 等）不强行恢复，按嵌套解析现状接受并在本条披露。需要专项披露：该 override 对声明 `chalk ^5` 的 `unified-args` 构成 semver 越权（其声明的 ^5 不被满足、实际解析到 6.0.1）——当前 Bun 不支持嵌套作用域 override（npm 的 `overrides.<pkg>.overrides` 语法未实现），维持全局覆盖是本条已知的取舍，unified-args 所在链路（markdownlint-cli2）在 chalk 6 下实测正常。

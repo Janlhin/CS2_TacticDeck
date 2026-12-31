@@ -35,24 +35,42 @@ const WANDERS: Wander[] = [
 
 const KILL_OFFSETS = [200, 340, 500];
 
-function wanderAt(wander: Wander, progress: number): { x: number; y: number; dir: number } {
+function wanderAt(wander: Wander, progress: number): { x: number; y: number } {
   const rad = 2 * Math.PI;
-  const x = clamp01(wander.baseX + wander.ampX * Math.sin(rad * (progress + wander.phase)));
-  const y = clamp01(wander.baseY + wander.ampY * Math.cos(rad * (progress * 1.3 + wander.phase)));
-
-  // 解析导数求朝向：x 对 progress 求导决定 dx，y 对 progress 求导决定 dy（画布 y 向下）
-  const dx = wander.ampX * rad * Math.cos(rad * (progress + wander.phase));
-  const dy = -wander.ampY * rad * Math.sin(rad * (progress * 1.3 + wander.phase));
-  const dir = (Math.atan2(-dy, dx) * 180) / Math.PI;
-  return { x, y, dir };
+  return {
+    x: clamp01(wander.baseX + wander.ampX * Math.sin(rad * (progress + wander.phase))),
+    y: clamp01(wander.baseY + wander.ampY * Math.cos(rad * (progress * 1.3 + wander.phase))),
+  };
 }
 
-function victimOf(round: number, roundVictimIndex: number): number {
-  return ((round * 3 + roundVictimIndex) % 10) + 1;
+/**
+ * 用裁剪后实际位移的局部导数求朝向：与 `directionVector` 同口径（0 朝右、逆时针为正）。
+ * 若裁剪导致局部完全静止，则回退 0°，保证 dir 始终有限。
+ */
+function directionAt(wander: Wander, progress: number): number {
+  const eps = 1e-4;
+  const prev = wanderAt(wander, Math.max(0, progress - eps));
+  const next = wanderAt(wander, Math.min(1, progress + eps));
+  const dx = next.x - prev.x;
+  const dy = next.y - prev.y;
+  if (dx === 0 && dy === 0) return 0;
+  return (Math.atan2(dy, dx) * 180) / Math.PI;
 }
 
-function killerOf(victim: number): number {
-  return victim <= 5 ? ((victim % 5) + 1) : victim === 6 ? 1 : 6;
+function winnerOf(round: number): TeamSide {
+  return round % 2 === 0 ? 't' : 'ct';
+}
+
+/** 受害者统一取败方 3 人，使胜方与阵亡人数一致 */
+function victimOf(round: number, killIndex: number): number {
+  const loserBase = winnerOf(round) === 't' ? 6 : 1;
+  return loserBase + ((round + killIndex) % 5);
+}
+
+/** 击杀者取胜方槽位；胜方全程无阵亡，因此击杀时刻必定存活且与受害者对立阵营 */
+function killerOf(round: number, victim: number, killIndex: number): number {
+  const winnerBase = winnerOf(round) === 't' ? 1 : 6;
+  return winnerBase + ((victim + round + killIndex) % 5);
 }
 
 export function buildSampleReplay(): Replay {
@@ -73,14 +91,14 @@ export function buildSampleReplay(): Replay {
       index: round,
       startTick,
       endTick,
-      winner: round % 2 === 0 ? 't' : 'ct',
+      winner: winnerOf(round),
     });
 
     const roundKills: KillEvent[] = KILL_OFFSETS.map((offset, killIndex) => {
       const victim = victimOf(round, killIndex);
       return {
         tick: startTick + offset,
-        killer: killerOf(victim),
+        killer: killerOf(round, victim, killIndex),
         victim,
         headshot: killIndex === 1,
       };
@@ -94,12 +112,13 @@ export function buildSampleReplay(): Replay {
       const playerFrames: PlayerFrame[] = WANDERS.map((wander, index) => {
         const slot = index + 1;
         const pos = wanderAt(wander, progress);
+        const dir = directionAt(wander, progress);
         const dying = roundKills.find((kill) => kill.victim === slot && tick >= kill.tick);
         return {
           slot,
           x: pos.x,
           y: pos.y,
-          dir: pos.dir,
+          dir,
           hp: dying ? 0 : 100,
           alive: !dying,
         };

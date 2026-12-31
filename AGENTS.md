@@ -9,6 +9,7 @@
 | 目的 | 命令 |
 |---|---|
 | 验收（唯一入口） | `bun run verify` |
+| 派生事实对账（版本串、路径、开关、索引、基线） | `bun run facts` |
 | 快速验收（不查外链） | `bun run verify:fast` |
 | 文档专项（不跑 Rust） | `bun run docs:check` |
 | 前端类型检查 | `bun run typecheck` |
@@ -31,6 +32,8 @@ Bun 版本由 `.bun-version` 守卫：若 `bun --version` 的版本号不是 `1.
 - 歧义必须询问 → [歧义协议](docs/engineering-standards.md#歧义协议)
 - 先搜寻后自研、三条参考路径 → [检索纪律](docs/engineering-standards.md#检索纪律)
 - 冗余清理三层触发 → [清理纪律](docs/engineering-standards.md#清理纪律)
+- 版本号/计数/路径/命令各听谁的、改完怎么反查 → [派生事实对账](docs/derived-facts.md)
+- 已知差异与条数上限 → [存量差异基线](docs/fact-baseline.md)
 - 根目录白名单与子目录判据 → [目录与文件放置](docs/engineering-standards.md#目录与文件放置)
 - 脚本统一 pwsh、禁 cmd/bat → [脚本基线](docs/engineering-standards.md#脚本基线)
 - 版本号与提交类型映射 → [版本号](docs/engineering-standards.md#版本号)

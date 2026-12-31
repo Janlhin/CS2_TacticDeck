@@ -32,9 +32,12 @@ export function buildViews(): ViewSlot[] {
 export function rotateView(views: ViewSlot[], activeView: number, step: number): number {
   const players = views.filter((view) => view.kind === 'player');
   const first = players[0];
-  if (!first) return activeView;
+  if (!first || !Number.isFinite(step)) return activeView;
   const index = players.findIndex((view) => view.id === activeView);
-  const nextIndex = index < 0 ? 0 : (index + step + players.length) % players.length;
+  const base = index < 0 ? 0 : index;
+  // 先取整再用双取模：任意大的正负步长都不会得到负下标或非整数下标
+  const count = players.length;
+  const nextIndex = (((base + Math.trunc(step)) % count) + count) % count;
   const next = players[nextIndex] ?? first;
   return next.id;
 }

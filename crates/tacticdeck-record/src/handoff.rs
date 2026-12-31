@@ -93,10 +93,14 @@ pub struct ReplayEntry {
 /// 交接失败原因
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffFailure {
+    /// 已处于终态（`ReplayEntered` / `Failed`），禁止再次 `run`
+    AlreadyTerminal,
     /// 解析失败
     ParseFailed { reason: String },
     /// 总预算超 3000 ms
     BudgetExceeded { elapsed_ms: u32, budget_ms: u32 },
+    /// 摘要里没有有效回合（round_count 必须 ≥ 1）
+    InvalidRoundCount { actual: u8 },
     /// tick 漂移超 ±2
     TickDrift {
         expected: u32,
@@ -110,11 +114,15 @@ pub enum HandoffFailure {
 impl std::fmt::Display for HandoffFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::AlreadyTerminal => write!(f, "交接已处于终态，禁止再次 run"),
             Self::ParseFailed { reason } => write!(f, "解析失败：{reason}"),
             Self::BudgetExceeded {
                 elapsed_ms,
                 budget_ms,
             } => write!(f, "交接预算超支：{elapsed_ms} ms > 预算 {budget_ms} ms"),
+            Self::InvalidRoundCount { actual } => {
+                write!(f, "回合数 {actual} 无效，必须 ≥ 1")
+            }
             Self::TickDrift {
                 expected,
                 actual,
@@ -140,10 +148,18 @@ pub enum HandoffState {
     RecordingDone,
     /// 解析进行中
     Parsing,
-    /// 已进入回放，停在首回合首 tick
+    /// 已进入回放，停在首回合首 tick（终态）
     ReplayEntered(ReplayEntry),
-    /// 交接失败，带原因
+    /// 交接失败，带原因（终态）
     Failed(HandoffFailure),
+}
+
+impl HandoffState {
+    /// 是否为不可再执行 `run` 的终态
+    #[must_use]
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::ReplayEntered(_) | Self::Failed(_))
+    }
 }
 
 /// 交接结果：成功落点 + 摘要 + 虚拟耗时，或失败原因 + 耗时
@@ -195,8 +211,33 @@ where
     }
 
     /// 跑一遍交接。`parse_cost_ms` 是本次解析占用的虚拟毫秒（由调用方注入，不读墙钟）。
+    ///
+    /// 无论解析成败都先计入 `parse_cost_ms` 再判 3000 ms 预算，失败重试不能绕过预算；
+    /// 终态（`ReplayEntered` / `Failed`）下不再执行，直接返回 `AlreadyTerminal`。
     pub fn run(&mut self, bundle: &RecordMetadata, parse_cost_ms: u32) -> HandoffOutcome {
+        if self.state.is_terminal() {
+            return HandoffOutcome::Failed {
+                failure: HandoffFailure::AlreadyTerminal,
+                elapsed_ms: self.clock.elapsed_ms(),
+            };
+        }
+
         self.state = HandoffState::Parsing;
+        self.clock.advance(parse_cost_ms);
+        let elapsed_ms = self.clock.elapsed_ms();
+
+        // 预算检查先于解析本身：解析失败同样消耗 parse_cost_ms，不得靠重试绕过预算
+        if elapsed_ms > HANDOFF_BUDGET_MS {
+            let failure = HandoffFailure::BudgetExceeded {
+                elapsed_ms,
+                budget_ms: HANDOFF_BUDGET_MS,
+            };
+            self.state = HandoffState::Failed(failure.clone());
+            return HandoffOutcome::Failed {
+                failure,
+                elapsed_ms,
+            };
+        }
 
         let summary = match self.parser.parse(bundle) {
             Ok(summary) => summary,
@@ -207,18 +248,14 @@ where
                 self.state = HandoffState::Failed(failure.clone());
                 return HandoffOutcome::Failed {
                     failure,
-                    elapsed_ms: self.clock.elapsed_ms(),
+                    elapsed_ms,
                 };
             }
         };
 
-        self.clock.advance(parse_cost_ms);
-        let elapsed_ms = self.clock.elapsed_ms();
-
-        if elapsed_ms > HANDOFF_BUDGET_MS {
-            let failure = HandoffFailure::BudgetExceeded {
-                elapsed_ms,
-                budget_ms: HANDOFF_BUDGET_MS,
+        if summary.round_count < 1 {
+            let failure = HandoffFailure::InvalidRoundCount {
+                actual: summary.round_count,
             };
             self.state = HandoffState::Failed(failure.clone());
             return HandoffOutcome::Failed {
@@ -365,10 +402,100 @@ mod tests {
         match outcome {
             HandoffOutcome::Failed {
                 failure: HandoffFailure::ParseFailed { reason },
-                ..
-            } => assert!(reason.contains("demo 损坏")),
+                elapsed_ms,
+            } => {
+                assert!(reason.contains("demo 损坏"));
+                assert_eq!(elapsed_ms, 5, "解析失败也必须计入 parse_cost_ms");
+            }
             other => panic!("应进 ParseFailed，实际 {other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_failure_cannot_bypass_budget_by_retry() {
+        let bundle = bundle();
+        let mut machine =
+            HandoffMachine::new(ScriptedParser::fails("demo 损坏"), FakeClock::default());
+        let first = machine.run(&bundle, 2000);
+        assert_eq!(
+            first,
+            HandoffOutcome::Failed {
+                failure: HandoffFailure::ParseFailed {
+                    reason: "解析失败：demo 损坏".to_string()
+                },
+                elapsed_ms: 2000,
+            }
+        );
+        // 终态禁止再次 run，重试不能累计成 4000 ms 后误报 Entered
+        let retry = machine.run(&bundle, 2000);
+        assert!(matches!(
+            retry,
+            HandoffOutcome::Failed {
+                failure: HandoffFailure::AlreadyTerminal,
+                elapsed_ms: 2000,
+            }
+        ));
+        assert!(matches!(machine.state(), super::HandoffState::Failed(_)));
+    }
+
+    #[test]
+    fn budget_exceeded_takes_precedence_even_when_parse_would_fail() {
+        let bundle = bundle();
+        let mut machine =
+            HandoffMachine::new(ScriptedParser::fails("demo 损坏"), FakeClock::default());
+        let outcome = machine.run(&bundle, HANDOFF_BUDGET_MS + 1);
+        assert!(matches!(
+            outcome,
+            HandoffOutcome::Failed {
+                failure: HandoffFailure::BudgetExceeded {
+                    elapsed_ms: 3001,
+                    budget_ms: HANDOFF_BUDGET_MS,
+                },
+                elapsed_ms: 3001,
+            }
+        ));
+    }
+
+    #[test]
+    fn zero_round_count_fails() {
+        let bundle = bundle();
+        let mut machine = HandoffMachine::new(
+            ScriptedParser::returns(ReplaySummary {
+                round_count: 0,
+                ..summary(bundle.start_tick, 10)
+            }),
+            FakeClock::default(),
+        );
+        let outcome = machine.run(&bundle, 10);
+        match outcome {
+            HandoffOutcome::Failed {
+                failure: HandoffFailure::InvalidRoundCount { actual: 0 },
+                elapsed_ms: 10,
+            } => {}
+            other => panic!("round_count=0 应判 InvalidRoundCount，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn terminal_entered_state_rejects_rerun_without_changing_state() {
+        let bundle = bundle();
+        let mut machine = HandoffMachine::new(
+            ScriptedParser::returns(summary(bundle.start_tick, 10)),
+            FakeClock::default(),
+        );
+        let first = machine.run(&bundle, 12);
+        let HandoffOutcome::Entered { entry, .. } = first else {
+            panic!("正常路径应进入回放");
+        };
+        let second = machine.run(&bundle, 12);
+        assert!(matches!(
+            second,
+            HandoffOutcome::Failed {
+                failure: HandoffFailure::AlreadyTerminal,
+                elapsed_ms: 12,
+            }
+        ));
+        assert_eq!(machine.state(), &super::HandoffState::ReplayEntered(entry));
     }
 
     #[test]
