@@ -53,7 +53,7 @@ const server = createServer(async (req, res) => {
     const data = await readFile(filePath);
     const range = req.headers.range;
     if (range) {
-      // 形如 bytes=1234-5678；浏览器 seek 时靠分段读取定位，缺 206 响应会放弃定位
+      // 形如 bytes=1234-5678 或 bytes=-N；浏览器 seek 时靠分段读取定位，缺 206 响应会放弃定位
       const match = /^bytes=(\d*)-(\d*)$/.exec(range);
       if (match) {
         const total = data.length;
@@ -64,10 +64,18 @@ const server = createServer(async (req, res) => {
           res.end();
           return;
         }
-        if (Number.isNaN(start)) start = total - end;
-        if (Number.isNaN(end)) end = total - 1;
+        if (Number.isNaN(start)) {
+          // F-05：后缀形式 bytes=-N（RFC 9110 §14.1.1 suffix-range）——「文件最后 N 字节」：
+          // start = max(0, size-N)、end = size-1。修复前误把 N 当 end 用，
+          // start=size-N 配 end=N，文件大于 2N 时区间不可满足直接回 416。
+          const suffixLength = end;
+          start = Math.max(0, total - suffixLength);
+          end = total - 1;
+        } else if (Number.isNaN(end)) {
+          end = total - 1;
+        }
         // RFC 9110 §14.1.1：last-byte-pos ≥ 文件长度时按 length-1 解释（钳制到 end），不算 416；
-        // 只有 start 越界（start ≥ total）或 start > end 才是不可满足区间。
+        // 只有 start 越界（start ≥ total，含 bytes=-0 的不可满足后缀）或 start > end 才回 416。
         end = Math.min(end, total - 1);
         if (start > end || start < 0 || start >= total) {
           res.writeHead(416, { 'Content-Range': `bytes */${total}` });
