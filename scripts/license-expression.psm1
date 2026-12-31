@@ -1,3 +1,4 @@
+﻿#requires -Version 7.4
 <#
 .SYNOPSIS
     SPDX 许可表达式的通用求值模块：保留括号的递归下降求值，供 license-web.ps1 与负例测试共用。
@@ -23,6 +24,9 @@ function Test-LicenseExpression {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)]
+        # F-01：允许空串绑定——包缺失 license 时 license-web.ps1 会传空表达式，
+        # 让其走下方「许可缺失」失败路径逐包报错，而不是 Mandatory 绑定终止整个扫描。
+        [AllowEmptyString()]
         [string]$Expression,
 
         [Parameter(Mandatory)]
@@ -52,13 +56,13 @@ function Test-LicenseExpression {
         if ([string]::IsNullOrWhiteSpace($t)) {
             return New-Result $false '许可缺失（package.json 未声明 license）'
         }
-        if ($Unrecognized -contains $t) {
+        if ($Unrecognized -ccontains $t) {  # F-06：叶子按 SPDX 规范区分大小写（Ordinal）
             return New-Result $false "未识别/无许可声明（$t）"
         }
         if (Test-ForbiddenToken $t) {
             return New-Result $false "命中禁止许可 $t"
         }
-        if ($Allow -contains $t) {
+        if ($Allow -ccontains $t) {  # F-06：allow 叶子大小写敏感（Ordinal），mit ≠ MIT
             return New-Result $true ''
         }
         return New-Result $false "未登记许可 $t"
@@ -88,23 +92,27 @@ function Test-LicenseExpression {
         return ,$parts
     }
 
-    # 整体被一对括号包裹时剥掉最外层括号（仅这一层；严禁全文剥括号）
+    # F-02：整体被一对括号包裹时剥掉这一层并循环重试（((MIT)) 双层括号也要剥到叶子）；
+    # 仅当首字符 '(' 且与之匹配的闭括号恰为末字符时才剥——(A) OR (B) 这类整体非单括号
+    # 包裹的表达式绝不能剥，否则会吞掉顶层 OR（严禁全文剥括号）。
     function Remove-OuterParens([string]$Text) {
         $t = $Text.Trim()
-        if (-not $t.StartsWith('(')) { return $t }
-        $depth = 0
-        for ($i = 0; $i -lt $t.Length; $i++) {
-            if ($t[$i] -eq '(') { $depth++ }
-            elseif ($t[$i] -eq ')') {
-                $depth--
-                if ($depth -eq 0) {
-                    if ($i -eq $t.Length - 1) { return $t.Substring(1, $t.Length - 2).Trim() }
-                    # 右括号不在末尾：外层括号只包住左段，后面还有内容，交由 Split-TopLevel 处理
-                    return $t
+        while ($t.StartsWith('(')) {
+            $depth = 0
+            $matchedEnd = -1
+            for ($i = 0; $i -lt $t.Length; $i++) {
+                if ($t[$i] -eq '(') { $depth++ }
+                elseif ($t[$i] -eq ')') {
+                    $depth--
+                    if ($depth -eq 0) { $matchedEnd = $i; break }
                 }
             }
+            # 与首 '(' 配对的右括号不在末尾：外层括号只包住左段，后面还有内容，
+            # 交由 Split-TopLevel 处理；括号不匹配（$matchedEnd = -1）则交给叶子判定报「未登记」。
+            if ($matchedEnd -ne $t.Length - 1) { break }
+            $t = $t.Substring(1, $t.Length - 2).Trim()
         }
-        return $t  # 括号不匹配：交给叶子判定报「未登记」
+        return $t
     }
 
     function Invoke-Evaluate([string]$Text) {
