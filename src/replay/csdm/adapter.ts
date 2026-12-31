@@ -1,8 +1,9 @@
 /**
- * Copyright (c) 2014-present AkiVer (MIT License)
- * Adapted from akiver/cs-demo-manager (MIT) @ b0d3258
- * 上游路径：无独立对应文件；本文件是批次 A 在本仓库新增的本地适配层，把我们的 `Replay` 形状映射成
- *   CSDM 序列编排器需要的 `Match` / `Kill` / `MatchPlayer` 入参。
+ * Copyright (c) 2026 CS2_TacticDeck contributors
+ * 本仓库整体以 AGPL-3.0-or-later 分发（见 LICENSE / NOTICE）。
+ * 来源：Informed by akiver/cs-demo-manager (MIT) @ b0d3258 —— 本文件为本地适配层，非上游文件的移植；
+ *   仅参考其 Match / Kill / MatchPlayer 接口形状。批次 A 真正搬运文件的溯源见各文件头与
+ *   docs/csdm-reuse-plan.md。
  * 已剥离：无外部宿主依赖；只读 `src/replay/types.ts` 的既有契约，不修改它。
  *
  * 注意（与待决项 Q-B 的关系）：我们的 `KillEvent.killer / victim` 是槽位号 slot（1..10），不是
@@ -24,9 +25,21 @@ export function steamIdToSlot(steamId: string): number {
   return Number(steamId.replace(/^slot:/, ''));
 }
 
+/**
+ * kill 所在回合编号（C-06 显式语义，不再静默回退）：
+ *  - tick 落在某个回合区间内（含端点）→ 该回合编号；
+ *  - tick 落在所有回合之前（回合开始前 / 录像开头）→ 回 1；
+ *  - 其余（回合之间的 gap、最后一回合之后）→ 回退到「最近的已结束回合」，即最后一个
+ *    startTick ≤ tick 的回合。理由：事件序列按 roundNumber 过滤归属，把 gap 内的 kill
+ *    归到回合 1 会把后段击杀错编进第一条序列；归到最近的已开始回合与 CS2 直播观感一致。
+ */
 function roundNumberAtTick(replay: Replay, tick: number): number {
-  const round = replay.rounds.find((item) => tick >= item.startTick && tick <= item.endTick);
-  return round ? round.index + 1 : 1;
+  const exact = replay.rounds.find((item) => tick >= item.startTick && tick <= item.endTick);
+  if (exact) return exact.index + 1;
+  const started = replay.rounds.filter((item) => item.startTick <= tick);
+  if (started.length === 0) return 1;
+  const last = started[started.length - 1];
+  return last ? last.index + 1 : 1;
 }
 
 function playerNameAtSlot(replay: Replay, slot: number): string {
@@ -109,11 +122,16 @@ function toMatchPlayer(slot: number, name: string, team: string): MatchPlayer {
 function toMatchRounds(replay: Replay): MatchRound[] {
   return replay.rounds.map((round) => ({
     number: round.index + 1,
-    startTick: round.startTick,
+    // C-12：上游序列编排的 startTick = freezetimeEndTick - tickrate×before 不做钳制（忠实上游），
+    // 钳制收敛在适配层入口：freezetimeEndTick / startTick 一律 ≥1，不让负 tick 进入编排器。
+    startTick: Math.max(1, round.startTick),
     // 我们的契约没有单独的 freezetime 结束 tick，批次 A 用回合起点顶替；后续接真实 freezetime 时再调整。
-    freezetimeEndTick: round.startTick,
+    freezetimeEndTick: Math.max(1, round.startTick),
     endTick: round.endTick,
-    winnerTeamName: round.winner ?? '',
+    winnerTeamName: '',
+    // C-13：winnerSide 的语义是获胜方阵营（上游 TeamNumber：'CT'/'T'；本批次降级为 string）。
+    // 我们的 Replay 侧 round.winner 的实际取值就是 TeamSide（'t'/'ct'），直接透传；
+    // winnerTeamName 需要队名而 Replay 契约没有队名映射，不再误填 side，置空待 Q-B 裁决。
     winnerSide: round.winner ?? '',
   }));
 }

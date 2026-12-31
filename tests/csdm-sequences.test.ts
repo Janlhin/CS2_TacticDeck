@@ -1,6 +1,7 @@
 import { test } from 'bun:test';
 
 import { buildSampleReplay } from '../src/replay/fixture.ts';
+import type { Replay } from '../src/replay/types.ts';
 import { DEFAULT_CSDM_SEQUENCE_SETTINGS, type CsdmSequenceSettings } from '../src/replay/csdm/settings.ts';
 import { replayPlayerSteamIds, replayToCsdmMatch, slotSteamId, steamIdToSlot } from '../src/replay/csdm/adapter.ts';
 import { buildPlayersEventSequences } from '../src/replay/csdm/sequences/build-players-event-sequences.ts';
@@ -33,18 +34,31 @@ function makeKill(tick: number, over: Partial<Kill> = {}): Kill {
   } as Kill;
 }
 
-function makeMatch(kills: Kill[], players: MatchPlayer[] = [], rounds: Match['rounds'] = []): Match {
+function makeMatch(kills: Kill[], players: MatchPlayer[] = [], rounds: Match['rounds'] = [], tickCount = 100_000): Match {
   return {
     tickrate: TICKRATE,
-    tickCount: 100_000,
+    tickCount,
     players,
     rounds,
     kills,
   } as Match;
 }
 
-function eventSequences(match: Match, settings: CsdmSequenceSettings = DEFAULT_CSDM_SEQUENCE_SETTINGS) {
-  return buildPlayersEventSequences({
+/** 手工构造最小 Replay：供适配层 roundNumber / 钳制 / winnerSide 用例使用（rounds/events 由用例给定） */
+function makeReplay(over: Partial<Replay> & Pick<Replay, 'rounds' | 'events'>): Replay {
+  return {
+    map: 'de_test',
+    tickRate: 64,
+    players: [
+      { slot: 1, name: 'Killer', team: 'ct' },
+      { slot: 2, name: 'Victim', team: 't' },
+    ],
+    frames: [{ tick: 2100, players: [] }],
+    ...over,
+  };
+}
+
+function eventSequences(match: Match, settings: CsdmSequenceSettings = DEFAULT_CSDM_SEQUENCE_SETTINGS) {  return buildPlayersEventSequences({
     event: PlayerSequenceEvent.Kills,
     match,
     steamIds: [KILLER],
@@ -290,6 +304,56 @@ test('适配层：样本 Replay 映射后编排不崩，序列数量合理、序
   roundSequences.forEach((sequence, index) => {
     assert(sequence.number === index + 1, `回合序列第 ${index + 1} 条序号应连续`);
   });
+});
+
+test('事件序列：小 tickCount 真正触发 start 钳 ≥1 与 end 钳 ≤tickCount（C-08）', () => {
+  const match = makeMatch([makeKill(3)], [{ steamId: KILLER, name: 'Killer' } as MatchPlayer], [], 5);
+  const sequences = eventSequences(match);
+  assert(sequences.length === 1, `应出 1 条序列，实际 ${sequences.length}`);
+  const sequence = sequences[0];
+  if (!sequence) throw new Error('序列缺失');
+  // 3 - 5*10 = -47 → 钳到 1；3 + 2*10 = 23 → 钳到 tickCount 5
+  assert(sequence.startTick === 1, `startTick 应钳到 1，实际 ${sequence.startTick}`);
+  assert(sequence.endTick === 5, `endTick 应钳到 tickCount 5，实际 ${sequence.endTick}`);
+});
+
+test('适配层：回合外 kill 的 roundNumber 显式回退到最近已结束回合，不静默归回合 1（C-06）', () => {
+  const replay: Replay = makeReplay({
+    rounds: [
+      { index: 0, startTick: 100, endTick: 1000, winner: 'ct' },
+      { index: 1, startTick: 1100, endTick: 2000, winner: 't' },
+    ],
+    events: [
+      { tick: 50, killer: 1, victim: 2, headshot: false }, // 录像开头（所有回合之前）→ 1
+      { tick: 1050, killer: 1, victim: 2, headshot: false }, // 回合间 gap（freezetime 区间同型）→ 最近已结束 = 1
+      { tick: 1500, killer: 1, victim: 2, headshot: false }, // 回合 2 区间内 → 2
+      { tick: 2050, killer: 1, victim: 2, headshot: false }, // 最后一回合之后 → 最近已结束 = 2（旧行为误回 1）
+    ],
+  });
+  const match = replayToCsdmMatch(replay);
+  const numbers = match.kills.map((kill) => kill.roundNumber);
+  assert(JSON.stringify(numbers) === '[1,1,2,2]', `roundNumber 应为 [1,1,2,2]，实际 ${JSON.stringify(numbers)}`);
+});
+
+test('适配层：回合 startTick/freezetimeEndTick 钳 ≥1；winnerSide 为 side、winnerTeamName 不再误填（C-12/C-13）', () => {
+  const replay: Replay = makeReplay({
+    rounds: [
+      { index: 0, startTick: 0, endTick: 640, winner: 'ct' },
+      { index: 1, startTick: 700, endTick: 1340, winner: 't' },
+    ],
+    events: [],
+  });
+  const match = replayToCsdmMatch(replay);
+  const first = match.rounds[0];
+  if (!first) throw new Error('回合缺失');
+  assert(first.startTick === 1, `startTick 应钳到 1，实际 ${first.startTick}`);
+  assert(first.freezetimeEndTick === 1, `freezetimeEndTick 应钳到 1，实际 ${first.freezetimeEndTick}`);
+  assert(first.winnerSide === 'ct', `winnerSide 应为 side 'ct'，实际 ${first.winnerSide}`);
+  assert(first.winnerTeamName === '', `winnerTeamName 不应误填 side，实际 ${first.winnerTeamName}`);
+  const second = match.rounds[1];
+  if (!second) throw new Error('回合缺失');
+  assert(second.startTick === 700, `正常起点的回合不应被钳制，实际 ${second.startTick}`);
+  assert(second.winnerSide === 't', `winnerSide 应为 side 't'，实际 ${second.winnerSide}`);
 });
 
 test('适配层：slot ↔ 伪 steamId 双向映射闭环', () => {

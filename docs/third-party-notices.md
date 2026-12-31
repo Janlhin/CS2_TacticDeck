@@ -14,7 +14,7 @@
 | `demoparser` | github.com/LaihoE/demoparser | MIT | tick / 事件解析（sidecar） | Rust 核心未发布到 crates.io，只能走 Py/Node/WASM 绑定 |
 | `demoinfocs-golang` | github.com/markus-wa/demoinfocs-golang | MIT | 字段语义参照（Go） | 不进入运行时 |
 | `awpy` | github.com/pnxenopoulos/awpy | MIT | 算法口径验证（Python） | 不进入运行时 |
-| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 实际搬运批次 A 见 `docs/csdm-reuse-plan.md`；MIT 全文见 `docs/licenses/csdm-MIT.txt` |
+| `cs-demo-manager` | github.com/akiver/cs-demo-manager | MIT | 数据口径、雷达样式、录制 shim | 实际搬运批次 A 见 `docs/csdm-reuse-plan.md`；一一对应的搬运文件保留上游版权头（`Copyright (c) 2014-present AkiVer` + Adapted 溯源行）；本地适配层 `src/replay/csdm/adapter.ts` 与 `settings.ts` 为本项目版权（`CS2_TacticDeck contributors`）并注明 `Informed by akiver/cs-demo-manager @ b0d3258`——它们不是上游文件的移植，仅参考其接口形状（C-02）；MIT 全文见 `docs/licenses/csdm-MIT.txt` |
 | `advancedfx`（HLAE） | github.com/advancedfx/advancedfx | MIT（**子模块除外**） | demo 相机与 tick 命令 | **外部工具调用，不内嵌**；子模块需逐项核许可 |
 | `PixiJS` | github.com/pixijs/pixijs | MIT | 2D 画布 | — |
 | `Three.js` | github.com/mrdoob/three.js | MIT | 3D 视图（M2） | — |
@@ -50,7 +50,7 @@
 ## 4. 风险提示
 
 - **HLAE 与 VAC**：HLAE 官方声明其为"技术意义上的 hack"，加入受 VAC 保护的服务器大概率被封。本项目只在离线 demo 模式调用，并在 UI 中显著提示。
-- **许可证传染**：新增任何依赖前先查许可证。Rust 侧已接入 `cargo deny`（0.22.1，配置 `config/deny.toml`；本地验收与 CI 均执行 `cargo deny --config config/deny.toml check licenses`）。判定口径：allow 列表只收录依赖图中实际出现的宽松许可，列入却未被任何 crate 使用的许可直接判失败；copyleft（AGPL）不进全局 allow，仅按包名对本仓库自有 crate 经 exceptions 授权，第三方依赖出现 AGPL/GPL 系列一律拒绝。前端（npm/bun）依赖由 `license-checker-rseidelsohn` 扫描，配置 `config/web-licenses.json`，本地验收与 CI 均由 `bun run verify` 内的 `web/license-scan` 步骤执行；口径与 Rust 侧一致：未识别/缺失许可一律判失败。
+- **许可证传染**：新增任何依赖前先查许可证。Rust 侧已接入 `cargo deny`（0.22.1，配置 `config/deny.toml`；本地验收与 CI 均执行 `cargo deny --config config/deny.toml check licenses`）。判定口径：allow 列表只收录依赖图中实际出现的宽松许可，列入却未被任何 crate 使用的许可直接判失败；copyleft（AGPL）不进全局 allow，仅按包名对本仓库自有 crate 经 exceptions 授权，第三方依赖出现 AGPL/GPL 系列一律拒绝。前端（npm/bun）依赖由 `license-checker-rseidelsohn` 扫描，配置 `config/web-licenses.json`，本地验收与 CI 均由 `bun run verify` 内的 `web/license-scan` 步骤执行；口径与 Rust 侧一致：未识别/缺失许可一律判失败。前端 SPDX 表达式判定口径（`scripts/license-expression.psm1`，C-01/C-07）：**AND 全部分支通过才通过；OR 任一分支通过即通过——license 数组（双许可/多文件混杂）按 OR 拼接后取最宽松分支解释，保留原行为**；**forbidden 前缀（copyleft 红线）为硬拒绝：表达式任何位置的叶子命中 forbidden 即整体拒绝，不因 OR 的允许分支兜底放行**，与 deny.toml「第三方 GPL 一律拒绝」一致；括号表达式按保留括号的递归下降求值，AND 优先于 OR，严禁剥括号。
 - **更正机制**：若发现本项目使用了某组件却未在此登记，或对许可状态的判断有误，请开 issue，我们会修正并更新本文件。
 
 ## 5. 与本项目 AGPL-3.0-or-later 的兼容性

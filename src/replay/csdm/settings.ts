@@ -1,10 +1,10 @@
 /**
- * Copyright (c) 2014-present AkiVer (MIT License)
- * Adapted from akiver/cs-demo-manager (MIT) @ b0d3258
- * 上游路径：src/node/settings/settings.ts（VideoSettings 子集）+ src/node/settings/default-settings.ts（默认值）
- * 已剥离：上游整个 settings-store / Electron 持久化与其余 VideoSettings 字段；批次 A 只保留编排器实际读取的
- *   6 个字段，默认值与上游 default-settings.video 块一致（showXRay / showAssists / showOnlyDeathNotices /
- *   playerVoicesEnabled / recordAudio 为 true，deathNoticesDuration 为 5）。
+ * Copyright (c) 2026 CS2_TacticDeck contributors
+ * 本仓库整体以 AGPL-3.0-or-later 分发（见 LICENSE / NOTICE）。
+ * 来源：Informed by akiver/cs-demo-manager (MIT) @ b0d3258 —— 本文件为本地适配层，非上游文件的移植：
+ *   取上游 src/node/settings/settings.ts（VideoSettings 子集）与 src/node/settings/default-settings.ts
+ *   （默认值）的字段口径重组，未搬运上游 settings-store / Electron 持久化。
+ *   批次 A 真正搬运文件的溯源见各文件头与 docs/csdm-reuse-plan.md。
  */
 
 /** 批次 A 序列编排实际用到的 VideoSettings 字段子集。 */
