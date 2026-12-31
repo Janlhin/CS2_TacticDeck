@@ -66,7 +66,10 @@ const server = createServer(async (req, res) => {
         }
         if (Number.isNaN(start)) start = total - end;
         if (Number.isNaN(end)) end = total - 1;
-        if (start > end || start < 0 || end >= total) {
+        // RFC 9110 §14.1.1：last-byte-pos ≥ 文件长度时按 length-1 解释（钳制到 end），不算 416；
+        // 只有 start 越界（start ≥ total）或 start > end 才是不可满足区间。
+        end = Math.min(end, total - 1);
+        if (start > end || start < 0 || start >= total) {
           res.writeHead(416, { 'Content-Range': `bytes */${total}` });
           res.end();
           return;

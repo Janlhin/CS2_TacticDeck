@@ -1,7 +1,8 @@
 /**
  * 媒体冒烟页面（浏览器实测用，不进生产构建链路）。
  *
- * 由 scripts/media-smoke.ps1 拉起 Vite dev 后，puppeteer-core 打开本页：
+ * 由 scripts/media-smoke.ps1 拉起 preview-server.mjs（托管 vite build 产物）后，
+ * puppeteer-core 打开本页：
  * 拉取现场生成的占位视频清单，挂载真实 `VideoBar`，并在 `window.__smoke`
  * 暴露解码探测 / 切主 / seek 等句柄供脚本断言。页面不自动播放、不带声音。
  */

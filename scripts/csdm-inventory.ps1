@@ -1,3 +1,4 @@
+#requires -Version 7.4
 <#
 .SYNOPSIS
   只读复核 CSDM 批次 A 移植清单：核对锁定提交、批次 A 文件一一对应与行数，并重新清点批次 B/C 规模。
@@ -5,6 +6,8 @@
 .DESCRIPTION
   本脚本只读：不修改仓库、不执行任何 git 写操作（仅 `git rev-parse` 读取 HEAD）。
   行数口径：`(Get-Content -LiteralPath $path).Count`，与文档 `docs/csdm-reuse-plan.md` 中的数字一致。
+  参考克隆缺失时（本机未按 docs/csdm-reuse-plan.md 第一步取源码）输出 SKIPPED 并以 0 退出，
+  不阻塞与上游克隆无关的验收链路（C-09）；克隆存在时执行完整校验，校验失败仍以非 0 退出。
 
 .PARAMETER RefDir
   上游参考克隆路径，默认 D:\Projects\_tmp\csdm-ref。
@@ -60,10 +63,11 @@ $BatchALocal = @(
 
 $failures = @()
 
-# 1. 核对参考克隆与锁定提交
+# 1. 核对参考克隆与锁定提交（参考克隆缺失 → SKIPPED，0 退出；存在 → 完整校验）
 if (-not (Test-Path -LiteralPath $RefDir)) {
-  Write-Error "参考克隆不存在：$RefDir（先按 docs/csdm-reuse-plan.md 第一步取源码）"
-  exit 1
+  Write-Host "SKIPPED：上游参考克隆不存在：$RefDir"
+  Write-Host '（批次 A 一一对应、HEAD 锁定与批次 B/C 清点需参考克隆；按 docs/csdm-reuse-plan.md 第一步取源码后重跑即可执行完整校验。）'
+  exit 0
 }
 $head = (git -C $RefDir rev-parse HEAD).Trim()
 if ($head -ne $TargetSha) {

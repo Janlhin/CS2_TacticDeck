@@ -85,6 +85,28 @@ if ($LASTEXITCODE -ne 0) {
     throw "占位视频生成失败（退出码 $LASTEXITCODE）"
 }
 
+# C-11：按 PID 精确终止本脚本拉起的进程树（bun 包装进程会再派生子进程），
+# 不再按命令行子串全机匹配——那会误杀并行会话里的同名静态服务。
+function Stop-ProcessTree([int]$RootId) {
+    if ($RootId -le 0) { return }
+    $processes = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $killIds = [System.Collections.Generic.HashSet[int]]::new()
+    [void]$killIds.Add($RootId)
+    $changed = $true
+    while ($changed) {
+        $changed = $false
+        foreach ($proc in $processes) {
+            if ($null -ne $proc -and -not $killIds.Contains([int]$proc.ProcessId) -and $killIds.Contains([int]$proc.ParentProcessId)) {
+                [void]$killIds.Add([int]$proc.ProcessId)
+                $changed = $true
+            }
+        }
+    }
+    foreach ($id in $killIds) {
+        Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $serverProcess = $null
 try {
     # 2. 构建冒烟静态包
@@ -130,13 +152,10 @@ try {
     $smokeExit = $LASTEXITCODE
 }
 finally {
-    if ($serverProcess -and -not $serverProcess.HasExited) {
-        Stop-Process -Id $serverProcess.Id -Force -ErrorAction SilentlyContinue
+    # 按记录的 PID 精确终止本脚本拉起的静态服务进程树（含子进程），不影响其他会话
+    if ($serverProcess) {
+        Stop-ProcessTree -RootId $serverProcess.Id
     }
-    # bun 包装进程会再派生子进程；按命令行兜底清掉整棵静态服务树，避免 5174 端口残留
-    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -and $_.CommandLine -match 'preview-server\.mjs' } |
-        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     if (-not $KeepMedia -and (Test-Path -LiteralPath $mediaDir)) {
         Remove-Item -LiteralPath $mediaDir -Recurse -Force -ErrorAction SilentlyContinue
     }

@@ -1,8 +1,8 @@
 /**
  * 浏览器媒体冒烟实测（由 scripts/media-smoke.ps1 调用）。
  *
- * 用 puppeteer-core 驱动本机 Chrome（不下载浏览器），打开 Vite dev 上的
- * tests/harness/media-smoke.html，对真实挂载的 <video> 做四类断言：
+ * 用 puppeteer-core 驱动本机 Chrome（不下载浏览器），打开静态托管（vite build 产物，
+ * 由 preview-server.mjs 服务）的 tests/harness/media-smoke.html，对真实挂载的 <video> 做四类断言：
  *
  *  1. 解码：videoWidth > 0、readyState >= 2、requestVideoFrameCallback 首帧回调触发；
  *  2. 单挂载：任意时刻 document.querySelectorAll('video').length <= 1，切主后仍 <= 1 且 src 更换；
